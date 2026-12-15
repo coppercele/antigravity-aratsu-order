@@ -226,7 +226,7 @@ async function performScan({ force = false } = {}) {
         signal: state.abortController.signal,
       });
     } else {
-      const frame = camera.captureFrameCanvas(960);
+      const frame = camera.captureFrameCanvas(1150);
       result = await scanLocalOcr({
         canvas: frame.canvas,
         previousRows: state.rows,

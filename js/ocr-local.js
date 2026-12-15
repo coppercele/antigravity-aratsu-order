@@ -180,9 +180,14 @@ export function detectTableGridFromLuma(luma, w, h) {
   const qtyColIdx = numCols - 2;
   const subColIdx = numCols - 1;
 
-  const candidateColIndices = [1];
-  if (numCols >= 5 && qtyColIdx > 2) {
-    candidateColIndices.push(2);
+  const candidateColIndices = [];
+  for (const preferred of [1, 0, 2, 3]) {
+    if (preferred < qtyColIdx && !candidateColIndices.includes(preferred)) {
+      candidateColIndices.push(preferred);
+    }
+  }
+  for (let c = 0; c < qtyColIdx; c++) {
+    if (!candidateColIndices.includes(c)) candidateColIndices.push(c);
   }
 
   const priceColumnCandidates = candidateColIndices.map((colIdx) => {
@@ -410,6 +415,8 @@ export function analyzeCellLuma(luma, sw, sh, { isQuantity = false } = {}) {
 
   return {
     isEmpty: false,
+    paperBg,
+    minInner,
     ink: cleaned,
     sw,
     sh,
@@ -462,7 +469,53 @@ function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.12, is
     return { isEmpty: true, canvas: null, analysis };
   }
 
-  let { ink, minIx, minIy, inkW, inkH, inkCount } = analysis;
+  let { ink, minIx, minIy, inkW, inkH, inkCount, paperBg, minInner } = analysis;
+
+  if (!isQuantity) {
+    // Smooth contrast-stretched grayscale preserves italic curves & commas on printed prices
+    const x0 = Math.max(0, minIx - 2);
+    const y0 = Math.max(0, minIy - 2);
+    const x1 = Math.min(sw, minIx + inkW + 2);
+    const y1 = Math.min(sh, minIy + inkH + 2);
+    const cw = Math.max(1, x1 - x0);
+    const ch = Math.max(1, y1 - y0);
+
+    const gray = document.createElement("canvas");
+    gray.width = cw;
+    gray.height = ch;
+    const gCtx = gray.getContext("2d");
+    const outImg = gCtx.createImageData(cw, ch);
+    const low = minInner;
+    const high = Math.max(low + 20, Math.round(paperBg * 0.92));
+    const span = high - low;
+
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) {
+        const v = luma[(y0 + y) * sw + (x0 + x)];
+        const stretched = v <= low ? 0 : v >= high ? 255 : Math.round(((v - low) * 255) / span);
+        const p = (y * cw + x) * 4;
+        outImg.data[p] = stretched;
+        outImg.data[p + 1] = stretched;
+        outImg.data[p + 2] = stretched;
+        outImg.data[p + 3] = 255;
+      }
+    }
+    gCtx.putImageData(outImg, 0, 0);
+
+    const targetInkH = 52;
+    const scale = Math.max(1, targetInkH / Math.max(1, inkH));
+    const pad = 18;
+    const out = document.createElement("canvas");
+    out.width = Math.round(cw * scale + pad * 2);
+    out.height = Math.round(ch * scale + pad * 2);
+    const outCtx = out.getContext("2d");
+    outCtx.fillStyle = "#ffffff";
+    outCtx.fillRect(0, 0, out.width, out.height);
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.drawImage(gray, pad, pad, Math.round(cw * scale), Math.round(ch * scale));
+
+    return { isEmpty: false, canvas: out, analysis };
+  }
 
   // Gently thicken very thin strokes in small quantity crops before upscaling
   const density = inkCount / Math.max(1, inkW * inkH);
@@ -624,6 +677,17 @@ async function recognizeDigits(worker, canvas, { psm = "7", whitelist = "0123456
 }
 
 /**
+ * Parse OCR text for printed unit prices, preferring comma-grouped numbers and rejecting bogus values.
+ */
+export function parseOcrPrice(rawText) {
+  if (!rawText) return 0;
+  const normalized = String(rawText).replace(/\s+/g, "").trim();
+  const commaMatch = normalized.match(/\d{1,3}(?:,\d{3})+/);
+  const price = sanitizePrice(commaMatch ? commaMatch[0] : normalized);
+  return price > 500000 ? 0 : price;
+}
+
+/**
  * Browser-side Local OCR: detects table grid, reads printed prices & handwritten quantities in parallel.
  */
 export async function scanLocalOcr({ canvas, previousRows, lockedPrices, onProgress } = {}) {
@@ -724,28 +788,54 @@ export async function scanLocalOcr({ canvas, previousRows, lockedPrices, onProgr
     : new Array(rowCount).fill(0);
 
   if (!hasLockedPrices && pool) {
-    for (let cIdx = 0; cIdx < pricePrepsByCol.length; cIdx++) {
-      const preps = pricePrepsByCol[cIdx];
-      const colBoxes = grid.priceColumnCandidates[cIdx];
+    // Prioritize columns where at least half of rows are non-empty (skip blank サイズ column first)
+    const minNonEmpty = Math.ceil(rowCount * 0.5);
+    const orderedCols = pricePrepsByCol
+      .map((preps, idx) => ({
+        preps,
+        colBoxes: grid.priceColumnCandidates[idx],
+        nonEmpty: preps.filter((p) => !p.isEmpty).length,
+        order: idx,
+      }))
+      .sort((a, b) => {
+        const aRich = a.nonEmpty >= minNonEmpty ? 1 : 0;
+        const bRich = b.nonEmpty >= minNonEmpty ? 1 : 0;
+        if (aRich !== bRich) return bRich - aRich;
+        return a.order - b.order;
+      });
+
+    let bestValidCount = -1;
+    for (const col of orderedCols) {
       if (onProgress) onProgress("単価を並列読取中...");
 
       const parsed = await Promise.all(
-        preps.map((prep) => {
+        col.preps.map((prep) => {
           if (prep.isEmpty) return Promise.resolve(0);
           return pool.run(async (worker) => {
-            const text = await recognizeDigits(worker, prep.canvas, {
+            let text = await recognizeDigits(worker, prep.canvas, {
               psm: "7",
               whitelist: "0123456789,",
             });
-            return sanitizePrice(text);
+            let price = parseOcrPrice(text);
+            if (price === 0) {
+              text = await recognizeDigits(worker, prep.canvas, {
+                psm: "8",
+                whitelist: "0123456789,",
+              });
+              price = parseOcrPrice(text);
+            }
+            return price;
           });
         })
       );
 
-      unitPrices = parsed;
-      chosenPriceCol = colBoxes;
-      const validCount = parsed.filter((p) => p >= 50).length;
-      if (validCount >= Math.ceil(rowCount * 0.5)) break;
+      const validCount = parsed.filter((p) => p >= 50 && p <= 500000).length;
+      if (validCount > bestValidCount) {
+        bestValidCount = validCount;
+        unitPrices = parsed;
+        chosenPriceCol = col.colBoxes;
+      }
+      if (validCount >= Math.ceil(rowCount * 0.65)) break;
     }
   }
 
