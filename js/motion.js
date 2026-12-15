@@ -1,13 +1,36 @@
 const SAMPLE_SIZE = 64;
 
 /**
+ * Compute zero-mean mean absolute difference between two equal-length luma buffers.
+ * Immune to global brightness/exposure shifts and 50/60Hz LED flicker.
+ */
+export function computeZeroMeanMad(a, b) {
+  if (!a || !b || a.length === 0 || a.length !== b.length) return 0;
+  const len = a.length;
+  let sumA = 0;
+  let sumB = 0;
+  for (let i = 0; i < len; i++) {
+    sumA += a[i];
+    sumB += b[i];
+  }
+  const meanA = sumA / len;
+  const meanB = sumB / len;
+
+  let diffSum = 0;
+  for (let i = 0; i < len; i++) {
+    diffSum += Math.abs(a[i] - meanA - (b[i] - meanB));
+  }
+  return diffSum / len;
+}
+
+/**
  * Lightweight frame stability & scene change detector using a 64x64 grayscale buffer.
  */
 export class MotionDetector {
   constructor(options = {}) {
-    this.steadyThreshold = options.steadyThreshold ?? 6.5;
-    this.changeThreshold = options.changeThreshold ?? 5.5;
-    this.movingBlurThreshold = options.movingBlurThreshold ?? 12.0;
+    this.steadyThreshold = options.steadyThreshold ?? 10.0;
+    this.changeThreshold = options.changeThreshold ?? 5.0;
+    this.movingBlurThreshold = options.movingBlurThreshold ?? 18.0;
 
     this._canvas = document.createElement("canvas");
     this._canvas.width = SAMPLE_SIZE;
@@ -19,11 +42,11 @@ export class MotionDetector {
   }
 
   /**
-   * Sample a video or canvas element and compute frame-to-frame and reference diffs.
+   * Sample a video or canvas element and compute exposure-invariant frame & reference diffs.
    */
   sample(source) {
     if (!source || !this._ctx) {
-      return { frameDiff: 0, sceneDiff: 0, isSteady: false, isMovingFast: false, sceneChanged: false };
+      return { frameDiff: 0, sceneDiff: 0, isSteady: false, isMoved: false, isMovingFast: false, sceneChanged: false };
     }
 
     this._ctx.drawImage(source, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
@@ -35,23 +58,8 @@ export class MotionDetector {
       luma[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
     }
 
-    let frameDiff = 0;
-    if (this._prevLuma) {
-      let sum = 0;
-      for (let i = 0; i < len; i++) {
-        sum += Math.abs(luma[i] - this._prevLuma[i]);
-      }
-      frameDiff = sum / len;
-    }
-
-    let sceneDiff = 999;
-    if (this._refLuma) {
-      let sum = 0;
-      for (let i = 0; i < len; i++) {
-        sum += Math.abs(luma[i] - this._refLuma[i]);
-      }
-      sceneDiff = sum / len;
-    }
+    const frameDiff = this._prevLuma ? computeZeroMeanMad(luma, this._prevLuma) : 0;
+    const sceneDiff = this._refLuma ? computeZeroMeanMad(luma, this._refLuma) : 999;
 
     this._prevLuma = luma;
 
@@ -59,7 +67,7 @@ export class MotionDetector {
       frameDiff,
       sceneDiff,
       isSteady: frameDiff <= this.steadyThreshold,
-      isMoved: frameDiff > 3.8,
+      isMoved: frameDiff > 4.0,
       isMovingFast: frameDiff >= this.movingBlurThreshold,
       sceneChanged: sceneDiff >= this.changeThreshold,
     };

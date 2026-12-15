@@ -5,15 +5,15 @@ import {
   getEffectiveEngine,
   loadSettings,
   saveSettings,
-} from "./config.js?v=13";
-import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=13";
-import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=13";
-import { MotionDetector } from "./motion.js?v=13";
-import { CameraController } from "./camera.js?v=13";
-import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=13";
-import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=13";
-import { OverlayRenderer } from "./overlay.js?v=13";
-import { renderQrToCanvas } from "./qrcode.js?v=13";
+} from "./config.js?v=14";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=14";
+import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=14";
+import { MotionDetector } from "./motion.js?v=14";
+import { CameraController } from "./camera.js?v=14";
+import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=14";
+import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=14";
+import { OverlayRenderer } from "./overlay.js?v=14";
+import { renderQrToCanvas } from "./qrcode.js?v=14";
 
 const el = {
   statusPillBtn: document.getElementById("statusPillBtn"),
@@ -610,9 +610,14 @@ function startAutoScanLoop() {
       return;
     }
 
-    if (el.cameraVideo.readyState < 2 || el.cameraVideo.videoWidth <= 0) return;
+    if (el.cameraVideo.videoWidth <= 0 || el.cameraVideo.videoHeight <= 0) return;
 
-    const sample = motion.sample(el.cameraVideo);
+    let sample;
+    try {
+      sample = motion.sample(el.cameraVideo);
+    } catch {
+      return;
+    }
     overlay.setMoving(sample.isMovingFast);
     if (!sample.isSteady || sample.isMoved) {
       state.sawMotionSinceLastScan = true;
@@ -623,20 +628,31 @@ function startAutoScanLoop() {
       if (state.steadySinceMs === 0) state.steadySinceMs = now;
     } else {
       state.steadySinceMs = 0;
+    }
+
+    const steadyElapsed = state.steadySinceMs > 0 ? now - state.steadySinceMs : 0;
+    const sinceLastScan = now - state.lastScanAt;
+
+    // Immediate first scan once video frames arrive (unless panning rapidly)
+    if (!state.hasScannedCurrentScene && !sample.isMovingFast) {
+      performScan({ force: false });
       return;
     }
 
-    const steadyElapsed = now - state.steadySinceMs;
-    const sinceLastScan = now - state.lastScanAt;
-    const needsScan =
-      !state.hasScannedCurrentScene || sample.sceneChanged || state.sawMotionSinceLastScan;
+    const needsScan = sample.sceneChanged || state.sawMotionSinceLastScan;
+    if (!needsScan || sample.isMovingFast) return;
+
     const isLocal = getEffectiveEngine(state.settings) === "local";
     const cooldownMs =
       isLocal && state.sawMotionSinceLastScan
         ? Math.min(state.settings.scanIntervalMs, 700)
         : state.settings.scanIntervalMs;
 
-    if (steadyElapsed >= 180 && needsScan && sinceLastScan >= cooldownMs) {
+    // Steady scan OR anti-starvation scan so handheld tremor never stalls auto-scan indefinitely
+    if (
+      (sample.isSteady && steadyElapsed >= 160 && sinceLastScan >= cooldownMs) ||
+      sinceLastScan >= state.settings.scanIntervalMs
+    ) {
       performScan({ force: false });
     }
   }, 80);
