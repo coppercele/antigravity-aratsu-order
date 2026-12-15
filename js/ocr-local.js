@@ -764,6 +764,7 @@ export async function scanLocalOcr({ canvas, previousRows, lockedPrices, onProgr
           label: getLabel(idx),
           unitPrice: hasLockedPrices ? sanitizePrice(lockedPrices[idx]) : sanitizePrice(prev?.unitPrice),
           quantity: qtyResults[idx] || sanitizeQuantity(prev?.quantity),
+          priceBox: grid.priceBoxes[idx] || null,
           quantityBox: grid.quantityBoxes[idx],
           subtotalBox: grid.subtotalBoxes[idx],
         };
@@ -783,6 +784,20 @@ export async function scanLocalOcr({ canvas, previousRows, lockedPrices, onProgr
 
   // Unit prices: locked fast-path or parallel OCR
   let chosenPriceCol = grid.priceColumnCandidates[0] || [];
+  if (hasLockedPrices && grid.priceColumnCandidates.length > 1) {
+    let bestNonEmpty = -1;
+    for (const colBoxes of grid.priceColumnCandidates) {
+      let nonEmpty = 0;
+      for (const box of colBoxes) {
+        const prep = prepareCellForOcr(canvas, box, { insetX: 0.10, insetY: 0.13, isQuantity: false });
+        if (!prep.isEmpty) nonEmpty++;
+      }
+      if (nonEmpty > bestNonEmpty) {
+        bestNonEmpty = nonEmpty;
+        chosenPriceCol = colBoxes;
+      }
+    }
+  }
   let unitPrices = hasLockedPrices
     ? lockedPrices.map((p) => sanitizePrice(p))
     : new Array(rowCount).fill(0);

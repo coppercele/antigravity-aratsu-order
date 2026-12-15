@@ -68,6 +68,60 @@ export class OverlayRenderer {
 
     // Row overlays
     rows.forEach((row, idx) => {
+      if (showQuantityBadges) {
+        const pricePx = normalizedBoxToPixels(row.priceBox, transform);
+        if (pricePx) {
+          const isZeroPrice = row.unitPrice <= 0;
+          const priceText = formatYen(row.unitPrice, true);
+          const priceFontSize = Math.max(
+            9,
+            Math.min(20, pricePx.height * 0.54, pricePx.width / Math.max(2.2, priceText.length * 0.62))
+          );
+
+          const priceCell = document.createElement("button");
+          priceCell.type = "button";
+          priceCell.className = `overlay-price-cell ${isZeroPrice ? "is-zero" : ""}`;
+          priceCell.style.left = `${pricePx.left}px`;
+          priceCell.style.top = `${pricePx.top}px`;
+          priceCell.style.width = `${pricePx.width}px`;
+          priceCell.style.height = `${pricePx.height}px`;
+          priceCell.style.fontSize = `${priceFontSize.toFixed(1)}px`;
+          priceCell.title = `${row.label} 単価: ${priceText}`;
+          priceCell.textContent = priceText;
+          priceCell.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.onRowTap(idx);
+          });
+          frag.appendChild(priceCell);
+        }
+
+        const qtyPx = normalizedBoxToPixels(row.quantityBox, transform);
+        if (qtyPx) {
+          const hasQty = row.quantity > 0;
+          const qtyText = hasQty ? String(row.quantity) : showZeroSubtotals ? "0" : "—";
+          const qtyFontSize = Math.max(
+            10,
+            Math.min(22, qtyPx.height * 0.60, qtyPx.width / Math.max(1.5, qtyText.length * 0.70))
+          );
+
+          const qtyCell = document.createElement("button");
+          qtyCell.type = "button";
+          qtyCell.className = `overlay-qty-cell ${hasQty ? "has-qty" : "is-empty"}`;
+          qtyCell.style.left = `${qtyPx.left}px`;
+          qtyCell.style.top = `${qtyPx.top}px`;
+          qtyCell.style.width = `${qtyPx.width}px`;
+          qtyCell.style.height = `${qtyPx.height}px`;
+          qtyCell.style.fontSize = `${qtyFontSize.toFixed(1)}px`;
+          qtyCell.title = `${row.label} 数量: ${row.quantity}`;
+          qtyCell.textContent = qtyText;
+          qtyCell.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.onRowTap(idx);
+          });
+          frag.appendChild(qtyCell);
+        }
+      }
+
       const subPx = normalizedBoxToPixels(row.subtotalBox, transform);
       if (subPx) {
         const isZero = row.quantity <= 0 || row.subtotal <= 0;
@@ -92,23 +146,6 @@ export class OverlayRenderer {
           this.onRowTap(idx);
         });
         frag.appendChild(cell);
-      }
-
-      if (showQuantityBadges) {
-        const qtyPx = normalizedBoxToPixels(row.quantityBox, transform);
-        if (qtyPx && (row.quantity > 0 || isPaused)) {
-          const badge = document.createElement("button");
-          badge.type = "button";
-          badge.className = `overlay-qty-badge ${row.quantity > 0 ? "has-qty" : "is-empty"}`;
-          badge.style.left = `${qtyPx.left + qtyPx.width}px`;
-          badge.style.top = `${qtyPx.top}px`;
-          badge.textContent = row.quantity > 0 ? `×${row.quantity}` : "修正";
-          badge.addEventListener("click", (e) => {
-            e.stopPropagation();
-            this.onRowTap(idx);
-          });
-          frag.appendChild(badge);
-        }
       }
     });
 

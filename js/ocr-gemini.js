@@ -28,6 +28,10 @@ const ORDER_SHEET_SCHEMA = {
           label: { type: "STRING" },
           unitPrice: { type: "INTEGER" },
           quantity: { type: "INTEGER" },
+          priceBox: {
+            type: "ARRAY",
+            items: { type: "INTEGER" },
+          },
           quantityBox: {
             type: "ARRAY",
             items: { type: "INTEGER" },
@@ -37,7 +41,7 @@ const ORDER_SHEET_SCHEMA = {
             items: { type: "INTEGER" },
           },
         },
-        required: ["label", "unitPrice", "quantity", "quantityBox", "subtotalBox"],
+        required: ["label", "unitPrice", "quantity", "priceBox", "quantityBox", "subtotalBox"],
       },
     },
     totalBox: {
@@ -60,6 +64,7 @@ Instructions:
      - "label": item name (品名).
      - "unitPrice": printed unit price integer (strip commas/yen; e.g. "6,430" -> 6430). If unreadable, 0.
      - "quantity": handwritten or printed integer in the quantity column (数量 / 個数 / 枚数). If the cell is blank, has a dash (-/ー/／), or is crossed out, return 0. Read handwritten single or double digits carefully.
+     - "priceBox": [ymin, xmin, ymax, xmax] (0..1000) of the unit price cell for this row.
      - "quantityBox": [ymin, xmin, ymax, xmax] (0..1000) of the quantity cell for this row.
      - "subtotalBox": [ymin, xmin, ymax, xmax] (0..1000) of the RIGHTMOST column cell on this row where the row subtotal belongs (note: its column header may be labeled "価格", "小計", "金額", or blank).
    - "totalBox": [ymin, xmin, ymax, xmax] (0..1000) of the VALUE cell next to "合計金額" / "合計" (do NOT include the "合計金額" label text itself).
@@ -170,6 +175,7 @@ export async function scanWithGemini({ base64, mimeType = "image/jpeg", apiKey, 
         label: typeof r?.label === "string" && r.label.trim() ? r.label.trim() : `品目 ${idx + 1}`,
         unitPrice: sanitizePrice(r?.unitPrice),
         quantity: sanitizeQuantity(r?.quantity),
+        priceBox: sanitizeBox(r?.priceBox),
         quantityBox: sanitizeBox(r?.quantityBox),
         subtotalBox: sanitizeBox(r?.subtotalBox),
       }))

@@ -46,6 +46,7 @@
     <main id="cameraStage" class="camera-stage">
       <video id="cameraVideo" playsinline webkit-playsinline muted autoplay></video>
       <canvas id="freezeCanvas" hidden></canvas>
+      <div id="scanGuideBox" class="scan-guide-box" aria-hidden="true" hidden></div>
       <div id="overlayLayer" class="overlay-layer"></div>
 
       <div id="pausedBanner" class="paused-banner" hidden>
@@ -201,7 +202,7 @@
 
         <label class="checkbox-row">
           <input id="showQtyBadgesCheck" type="checkbox" />
-          <span>数量セル右上に読み取りバッジ（×2 等）を表示</span>
+          <span>単価・数量の読み取りセルを表示</span>
         </label>
 
         <label class="checkbox-row">

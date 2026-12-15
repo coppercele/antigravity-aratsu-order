@@ -6,6 +6,7 @@ import {
   saveSettings,
 } from "./config.js";
 import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js";
+import { computeDisplayTransform, computeGuideRect } from "./geometry.js";
 import { MotionDetector } from "./motion.js";
 import { CameraController } from "./camera.js";
 import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js";
@@ -26,6 +27,7 @@ const el = {
   cameraStage: document.getElementById("cameraStage"),
   cameraVideo: document.getElementById("cameraVideo"),
   freezeCanvas: document.getElementById("freezeCanvas"),
+  scanGuideBox: document.getElementById("scanGuideBox"),
   overlayLayer: document.getElementById("overlayLayer"),
   pausedBanner: document.getElementById("pausedBanner"),
   toastBanner: document.getElementById("toastBanner"),
@@ -141,6 +143,18 @@ function recalculateAndRender() {
 function renderOverlay() {
   const stageRect = el.cameraStage.getBoundingClientRect();
   const { width: sourceW, height: sourceH } = camera.getSourceDimensions();
+
+  const transform = computeDisplayTransform(stageRect.width, stageRect.height, sourceW, sourceH);
+  const guide = computeGuideRect(transform, 0.1);
+  if (guide) {
+    el.scanGuideBox.hidden = false;
+    el.scanGuideBox.style.left = `${guide.left}px`;
+    el.scanGuideBox.style.top = `${guide.top}px`;
+    el.scanGuideBox.style.width = `${guide.width}px`;
+    el.scanGuideBox.style.height = `${guide.height}px`;
+  } else {
+    el.scanGuideBox.hidden = true;
+  }
 
   overlay.setPaused(camera.isPaused);
   overlay.render({

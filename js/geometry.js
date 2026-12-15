@@ -93,3 +93,18 @@ export function inferFallbackTotalBox(rows) {
 
   return [ymin, bottomMost[1], ymax, bottomMost[3]];
 }
+
+/**
+ * Compute a scan guide rectangle inset by insetRatio (e.g. 0.1 = 10%) from the visible image area.
+ */
+export function computeGuideRect(transform, insetRatio = 0.1) {
+  if (!transform || transform.drawW <= 0 || transform.drawH <= 0) {
+    return null;
+  }
+  return {
+    left: transform.drawX + transform.drawW * insetRatio,
+    top: transform.drawY + transform.drawH * insetRatio,
+    width: transform.drawW * (1 - insetRatio * 2),
+    height: transform.drawH * (1 - insetRatio * 2),
+  };
+}

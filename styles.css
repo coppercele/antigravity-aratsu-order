@@ -163,6 +163,15 @@ label[role="button"] {
   pointer-events: none;
 }
 
+.scan-guide-box {
+  position: absolute;
+  z-index: 8;
+  pointer-events: none;
+  border: 2.5px dashed #3b82f6;
+  border-radius: 6px;
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.45));
+}
+
 .overlay-layer {
   position: absolute;
   inset: 0;
@@ -176,9 +185,10 @@ label[role="button"] {
 
 .overlay-table-frame {
   position: absolute;
-  border: 1.5px dashed rgba(52, 211, 153, 0.55);
+  border: 2.5px dashed #10b981;
   border-radius: 4px;
   pointer-events: none;
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.45));
 }
 
 .overlay-subtotal-cell {
@@ -206,31 +216,63 @@ label[role="button"] {
   color: #cbd5e1;
 }
 
-.overlay-layer.is-paused .overlay-subtotal-cell {
+.overlay-layer.is-paused .overlay-subtotal-cell,
+.overlay-layer.is-paused .overlay-price-cell,
+.overlay-layer.is-paused .overlay-qty-cell {
   box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.55), 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
-.overlay-qty-badge {
+.overlay-price-cell {
   position: absolute;
-  transform: translate(-85%, -35%);
-  padding: 1px 5px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(56, 189, 248, 0.9);
+  background: rgba(15, 23, 42, 0.80);
+  color: #e0f2fe;
   font-weight: 700;
-  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
-  z-index: 2;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
-.overlay-qty-badge.has-qty {
-  background: #2563eb;
-  color: #fff;
+.overlay-price-cell.is-zero {
+  border-color: rgba(245, 158, 11, 0.9);
+  background: rgba(69, 26, 3, 0.72);
+  color: #fde68a;
 }
 
-.overlay-qty-badge.is-empty {
-  background: rgba(30, 41, 59, 0.85);
-  color: #e2e8f0;
+.overlay-qty-cell {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: 5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.overlay-qty-cell.has-qty {
+  background: rgba(37, 99, 235, 0.84);
+  border: 1.5px solid rgba(147, 197, 253, 0.95);
+  color: #ffffff;
+}
+
+.overlay-qty-cell.is-empty {
+  background: rgba(15, 23, 42, 0.50);
+  border: 1.5px dashed rgba(148, 163, 184, 0.55);
+  color: #cbd5e1;
 }
 
 .overlay-total-cell {
