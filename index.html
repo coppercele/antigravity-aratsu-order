@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="注文書OCR" />
+  <title>注文書OCR小計カメラ</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icons/icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top HUD -->
+    <header class="top-hud">
+      <button id="statusPillBtn" class="status-pill" type="button" title="設定を開く">
+        <span id="statusDot" class="status-dot"></span>
+        <span id="statusText">起動中...</span>
+      </button>
+
+      <div class="hud-actions">
+        <button id="autoScanBtn" class="hud-btn is-on" type="button" aria-pressed="true">
+          自動読取 ON
+        </button>
+        <label class="hud-btn" for="imageFileInput" role="button" tabindex="0">
+          画像
+        </label>
+        <input id="imageFileInput" type="file" accept="image/*" hidden />
+        <button id="settingsBtn" class="hud-btn icon-only" type="button" aria-label="設定">
+          ⚙
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Camera / Freeze Stage -->
+    <main id="cameraStage" class="camera-stage">
+      <video id="cameraVideo" playsinline webkit-playsinline muted autoplay></video>
+      <canvas id="freezeCanvas" hidden></canvas>
+      <div id="overlayLayer" class="overlay-layer"></div>
+
+      <div id="pausedBanner" class="paused-banner" hidden>
+        一時停止中 — セルをタップして数量・単価を修正できます
+      </div>
+
+      <div id="toastBanner" class="toast-banner" hidden></div>
+
+      <!-- Camera fallback / start prompt -->
+      <div id="cameraFallback" class="camera-fallback" hidden>
+        <div class="fallback-card">
+          <h2>カメラの起動</h2>
+          <p id="fallbackMessage">カメラ映像を準備しています。</p>
+          <div class="fallback-actions">
+            <button id="retryCameraBtn" class="primary-btn" type="button">カメラを起動</button>
+            <label class="secondary-btn" for="imageFileInput" role="button" tabindex="0">
+              画像から読み込む
+            </label>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Control Bar -->
+    <footer class="bottom-bar">
+      <button id="summaryBtn" class="summary-btn" type="button">
+        <span class="summary-label">合計 <span id="summaryCountBadge" class="count-badge">0点</span></span>
+        <strong id="summaryTotalText" class="summary-total">¥0</strong>
+      </button>
+
+      <button id="pauseResumeBtn" class="pause-btn is-live" type="button">
+        <span id="pauseBtnIcon" class="pause-icon">⏸</span>
+        <span id="pauseBtnText">停止</span>
+      </button>
+
+      <button id="scanNowBtn" class="scan-btn" type="button">
+        <span id="scanSpinner" class="spinner" hidden></span>
+        <span id="scanBtnText">読取</span>
+      </button>
+    </footer>
+  </div>
+
+  <!-- Slide-up Summary & Manual Edit Drawer -->
+  <div id="summaryDrawerBackdrop" class="drawer-backdrop" hidden>
+    <section class="drawer-sheet" role="dialog" aria-modal="true" aria-label="明細・手動補正">
+      <div class="drawer-header">
+        <div>
+          <h3>明細・手動補正</h3>
+          <p id="drawerSubtitle" class="drawer-subtitle">注文表の読み取り結果</p>
+        </div>
+        <button id="closeDrawerBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+
+      <div id="drawerRowsList" class="drawer-rows"></div>
+
+      <div class="drawer-footer">
+        <div class="drawer-footer-actions">
+          <button id="addRowBtn" class="secondary-btn small" type="button">＋ 行を追加</button>
+          <button id="resetQtyBtn" class="secondary-btn small" type="button">数量をリセット</button>
+        </div>
+        <div class="drawer-grand-total">
+          <span>合計金額</span>
+          <strong id="drawerGrandTotal">¥0</strong>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Quick Cell Editor Modal -->
+  <div id="cellEditorBackdrop" class="modal-backdrop" hidden>
+    <section class="modal-card" role="dialog" aria-modal="true" aria-label="セル修正">
+      <div class="modal-header">
+        <h3 id="cellEditorTitle">数量・単価の修正</h3>
+        <button id="closeCellEditorBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="quick-qty-row">
+          <button type="button" class="quick-qty-btn" data-qty="0">0</button>
+          <button type="button" class="quick-qty-btn" data-qty="1">1</button>
+          <button type="button" class="quick-qty-btn" data-qty="2">2</button>
+          <button type="button" class="quick-qty-btn" data-qty="3">3</button>
+          <button type="button" class="quick-qty-btn" data-qty="4">4</button>
+          <button type="button" class="quick-qty-btn" data-qty="5">5</button>
+        </div>
+
+        <div class="field-row">
+          <label for="cellQtyInput">数量</label>
+          <div class="stepper">
+            <button id="cellQtyMinusBtn" type="button">−</button>
+            <input id="cellQtyInput" type="number" inputmode="numeric" min="0" step="1" />
+            <button id="cellQtyPlusBtn" type="button">＋</button>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label for="cellPriceInput">単価（円）</label>
+          <input id="cellPriceInput" class="text-input" type="number" inputmode="numeric" min="0" step="1" />
+        </div>
+
+        <div class="cell-preview-subtotal">
+          <span>小計</span>
+          <strong id="cellPreviewSubtotal">¥0</strong>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="saveCellEditorBtn" class="primary-btn full" type="button">確定</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsBackdrop" class="modal-backdrop" hidden>
+    <section class="modal-card" role="dialog" aria-modal="true" aria-label="設定">
+      <div class="modal-header">
+        <h3>OCR・アプリ設定</h3>
+        <button id="closeSettingsBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label for="apiKeyInput">Gemini API キー</label>
+          <div class="input-with-btn">
+            <input id="apiKeyInput" class="text-input" type="password" placeholder="AIza..." autocomplete="off" />
+            <button id="toggleApiKeyBtn" class="secondary-btn small" type="button">表示</button>
+          </div>
+          <p class="field-hint">
+            未設定の場合は「デモ・手動モード」で動作します。Google AI Studio で無料枠付きのキーを取得できます。
+          </p>
+        </div>
+
+        <div class="field-group">
+          <label for="modelSelect">使用モデル</label>
+          <select id="modelSelect" class="text-input"></select>
+        </div>
+
+        <div class="field-group">
+          <label for="modeSelect">動作モード</label>
+          <select id="modeSelect" class="text-input">
+            <option value="auto">自動（APIキーがあれば Gemini OCR）</option>
+            <option value="local">デモ・手動モード（API通信なし）</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label for="intervalRange">自動読取の間隔: <span id="intervalLabel">2.5秒</span></label>
+          <input id="intervalRange" type="range" min="1500" max="6000" step="500" value="2500" />
+        </div>
+
+        <label class="checkbox-row">
+          <input id="showQtyBadgesCheck" type="checkbox" />
+          <span>数量セル右上に読み取りバッジ（×2 等）を表示</span>
+        </label>
+
+        <label class="checkbox-row">
+          <input id="showZeroSubtotalsCheck" type="checkbox" />
+          <span>数量 0 の行も「¥0」を表示する（オフ時は「—」）</span>
+        </label>
+
+        <div id="testResultMsg" class="test-result" hidden></div>
+      </div>
+      <div class="modal-footer split">
+        <button id="testApiBtn" class="secondary-btn" type="button">接続テスト</button>
+        <button id="saveSettingsBtn" class="primary-btn" type="button">保存</button>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

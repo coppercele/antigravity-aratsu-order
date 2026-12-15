@@ -1,0 +1,627 @@
+import {
+  AVAILABLE_MODELS,
+  DEFAULT_DEMO_ROWS,
+  getEffectiveEngine,
+  loadSettings,
+  saveSettings,
+} from "./config.js";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js";
+import { MotionDetector } from "./motion.js";
+import { CameraController } from "./camera.js";
+import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js";
+import { scanLocalDemo } from "./ocr-local.js";
+import { OverlayRenderer } from "./overlay.js";
+
+const el = {
+  statusPillBtn: document.getElementById("statusPillBtn"),
+  statusDot: document.getElementById("statusDot"),
+  statusText: document.getElementById("statusText"),
+  autoScanBtn: document.getElementById("autoScanBtn"),
+  imageFileInput: document.getElementById("imageFileInput"),
+  settingsBtn: document.getElementById("settingsBtn"),
+
+  cameraStage: document.getElementById("cameraStage"),
+  cameraVideo: document.getElementById("cameraVideo"),
+  freezeCanvas: document.getElementById("freezeCanvas"),
+  overlayLayer: document.getElementById("overlayLayer"),
+  pausedBanner: document.getElementById("pausedBanner"),
+  toastBanner: document.getElementById("toastBanner"),
+  cameraFallback: document.getElementById("cameraFallback"),
+  fallbackMessage: document.getElementById("fallbackMessage"),
+  retryCameraBtn: document.getElementById("retryCameraBtn"),
+
+  summaryBtn: document.getElementById("summaryBtn"),
+  summaryCountBadge: document.getElementById("summaryCountBadge"),
+  summaryTotalText: document.getElementById("summaryTotalText"),
+  pauseResumeBtn: document.getElementById("pauseResumeBtn"),
+  pauseBtnIcon: document.getElementById("pauseBtnIcon"),
+  pauseBtnText: document.getElementById("pauseBtnText"),
+  scanNowBtn: document.getElementById("scanNowBtn"),
+  scanSpinner: document.getElementById("scanSpinner"),
+  scanBtnText: document.getElementById("scanBtnText"),
+
+  summaryDrawerBackdrop: document.getElementById("summaryDrawerBackdrop"),
+  drawerSubtitle: document.getElementById("drawerSubtitle"),
+  closeDrawerBtn: document.getElementById("closeDrawerBtn"),
+  drawerRowsList: document.getElementById("drawerRowsList"),
+  addRowBtn: document.getElementById("addRowBtn"),
+  resetQtyBtn: document.getElementById("resetQtyBtn"),
+  drawerGrandTotal: document.getElementById("drawerGrandTotal"),
+
+  cellEditorBackdrop: document.getElementById("cellEditorBackdrop"),
+  cellEditorTitle: document.getElementById("cellEditorTitle"),
+  closeCellEditorBtn: document.getElementById("closeCellEditorBtn"),
+  cellQtyMinusBtn: document.getElementById("cellQtyMinusBtn"),
+  cellQtyPlusBtn: document.getElementById("cellQtyPlusBtn"),
+  cellQtyInput: document.getElementById("cellQtyInput"),
+  cellPriceInput: document.getElementById("cellPriceInput"),
+  cellPreviewSubtotal: document.getElementById("cellPreviewSubtotal"),
+  saveCellEditorBtn: document.getElementById("saveCellEditorBtn"),
+
+  settingsBackdrop: document.getElementById("settingsBackdrop"),
+  closeSettingsBtn: document.getElementById("closeSettingsBtn"),
+  apiKeyInput: document.getElementById("apiKeyInput"),
+  toggleApiKeyBtn: document.getElementById("toggleApiKeyBtn"),
+  modelSelect: document.getElementById("modelSelect"),
+  modeSelect: document.getElementById("modeSelect"),
+  intervalRange: document.getElementById("intervalRange"),
+  intervalLabel: document.getElementById("intervalLabel"),
+  showQtyBadgesCheck: document.getElementById("showQtyBadgesCheck"),
+  showZeroSubtotalsCheck: document.getElementById("showZeroSubtotalsCheck"),
+  testResultMsg: document.getElementById("testResultMsg"),
+  testApiBtn: document.getElementById("testApiBtn"),
+  saveSettingsBtn: document.getElementById("saveSettingsBtn"),
+};
+
+const state = {
+  settings: loadSettings(),
+  rows: [],
+  tableBox: null,
+  totalBox: null,
+  title: "",
+  grandTotal: 0,
+  totalQuantity: 0,
+  isScanning: false,
+  hasScannedCurrentScene: false,
+  lastScanAt: 0,
+  steadySinceMs: 0,
+  editingRowIndex: -1,
+  toastTimer: null,
+  abortController: null,
+};
+
+const camera = new CameraController(el.cameraVideo, el.freezeCanvas);
+const motion = new MotionDetector();
+const overlay = new OverlayRenderer(el.overlayLayer, {
+  onRowTap: (idx) => openCellEditor(idx),
+  onTotalTap: () => openSummaryDrawer(),
+});
+
+function showToast(message, durationMs = 3200) {
+  el.toastBanner.textContent = message;
+  el.toastBanner.hidden = false;
+  if (state.toastTimer) clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => {
+    el.toastBanner.hidden = true;
+  }, durationMs);
+}
+
+function recalculateAndRender() {
+  const computed = computeOrderTotals(state.rows);
+  state.rows = computed.rows;
+  state.grandTotal = computed.grandTotal;
+  state.totalQuantity = computed.totalQuantity;
+
+  el.summaryTotalText.textContent = formatYen(state.grandTotal, true);
+  el.summaryCountBadge.textContent = `${state.totalQuantity}点`;
+  el.drawerGrandTotal.textContent = formatYen(state.grandTotal, true);
+
+  renderOverlay();
+  if (!el.summaryDrawerBackdrop.hidden) {
+    renderSummaryDrawerRows();
+  }
+}
+
+function renderOverlay() {
+  const stageRect = el.cameraStage.getBoundingClientRect();
+  const { width: sourceW, height: sourceH } = camera.getSourceDimensions();
+
+  overlay.setPaused(camera.isPaused);
+  overlay.render({
+    stageW: stageRect.width,
+    stageH: stageRect.height,
+    sourceW,
+    sourceH,
+    tableBox: state.tableBox,
+    rows: state.rows,
+    totalBox: state.totalBox,
+    grandTotal: state.grandTotal,
+    showQuantityBadges: state.settings.showQuantityBadges,
+    showZeroSubtotals: state.settings.showZeroSubtotals,
+    isPaused: camera.isPaused,
+  });
+}
+
+function updateHudStatus() {
+  const engine = getEffectiveEngine(state.settings);
+  el.statusDot.classList.remove("is-local", "is-paused", "is-scanning");
+
+  if (state.isScanning) {
+    el.statusDot.classList.add("is-scanning");
+    el.statusText.textContent = engine === "gemini" ? "Gemini 読取中..." : "表を検出中...";
+  } else if (camera.isPaused) {
+    el.statusDot.classList.add("is-paused");
+    el.statusText.textContent = camera.isStaticImage ? "画像表示中" : "一時停止中";
+  } else if (engine === "gemini") {
+    el.statusText.textContent = "Gemini OCR";
+  } else {
+    el.statusDot.classList.add("is-local");
+    el.statusText.textContent = "デモ・手動";
+  }
+
+  el.autoScanBtn.classList.toggle("is-on", state.settings.autoScan);
+  el.autoScanBtn.setAttribute("aria-pressed", String(state.settings.autoScan));
+  el.autoScanBtn.textContent = state.settings.autoScan ? "自動読取 ON" : "自動読取 OFF";
+
+  el.pauseResumeBtn.classList.toggle("is-live", !camera.isPaused);
+  el.pauseResumeBtn.classList.toggle("is-paused", camera.isPaused);
+  el.pauseBtnIcon.textContent = camera.isPaused ? "▶" : "⏸";
+  el.pauseBtnText.textContent = camera.isPaused ? "再開" : "停止";
+  el.pausedBanner.hidden = !camera.isPaused;
+
+  el.scanNowBtn.disabled = state.isScanning;
+  el.scanSpinner.hidden = !state.isScanning;
+  el.scanBtnText.textContent = state.isScanning ? "読取中" : "読取";
+}
+
+async function performScan({ force = false } = {}) {
+  if (state.isScanning) return;
+  const { width, height } = camera.getSourceDimensions();
+  if (width <= 0 || height <= 0) return;
+
+  state.isScanning = true;
+  state.lastScanAt = Date.now();
+  updateHudStatus();
+
+  if (state.abortController) {
+    state.abortController.abort();
+  }
+  state.abortController = new AbortController();
+
+  try {
+    const frame = camera.captureFrameDataUrl(1280, 0.85);
+    const engine = getEffectiveEngine(state.settings);
+
+    let result;
+    if (engine === "gemini") {
+      result = await scanWithGemini({
+        base64: frame.base64,
+        mimeType: frame.mimeType,
+        apiKey: state.settings.apiKey,
+        model: state.settings.model,
+        signal: state.abortController.signal,
+      });
+    } else {
+      result = scanLocalDemo({
+        canvas: frame.canvas,
+        previousRows: state.rows.length > 0 ? state.rows : DEFAULT_DEMO_ROWS,
+      });
+    }
+
+    if (result.tableDetected) {
+      state.tableBox = result.tableBox;
+      state.totalBox = result.totalBox;
+      state.title = result.title || "";
+      state.rows = result.rows;
+      state.hasScannedCurrentScene = true;
+      motion.markScanned();
+      recalculateAndRender();
+      el.drawerSubtitle.textContent =
+        state.title || (engine === "gemini" ? "Gemini OCR 読み取り結果" : "デモ・手動モード（タップで編集）");
+    } else if (force) {
+      showToast("注文表が見つかりませんでした。表全体が画面に収まるよう調整してください。");
+    }
+  } catch (err) {
+    if (err?.name === "AbortError") return;
+    if (err?.isAuthError) {
+      state.settings = saveSettings({ autoScan: false });
+      showToast(err.message, 4500);
+    } else if (force || err?.isRateLimit) {
+      showToast(err?.message || "読み取り中にエラーが発生しました。", 3800);
+    }
+  } finally {
+    state.isScanning = false;
+    updateHudStatus();
+  }
+}
+
+async function startCameraFlow() {
+  el.cameraFallback.hidden = true;
+  try {
+    await camera.start();
+    motion.reset();
+    state.hasScannedCurrentScene = false;
+    updateHudStatus();
+    renderOverlay();
+  } catch (err) {
+    el.fallbackMessage.textContent = err?.message || "カメラを起動できませんでした。";
+    el.cameraFallback.hidden = false;
+    updateHudStatus();
+  }
+}
+
+async function handlePauseResumeClick() {
+  if (!camera.isPaused) {
+    camera.pause();
+    overlay.setMoving(false);
+    updateHudStatus();
+    renderOverlay();
+    if (!state.hasScannedCurrentScene) {
+      await performScan({ force: true });
+    }
+  } else {
+    try {
+      await camera.resume();
+      el.cameraFallback.hidden = true;
+      motion.reset();
+      state.steadySinceMs = 0;
+      updateHudStatus();
+      renderOverlay();
+    } catch (err) {
+      el.fallbackMessage.textContent = err?.message || "カメラを再開できませんでした。";
+      el.cameraFallback.hidden = false;
+      updateHudStatus();
+    }
+  }
+}
+
+async function handleImageSelected(file) {
+  if (!file) return;
+  try {
+    await camera.loadImageFile(file);
+    el.cameraFallback.hidden = true;
+    motion.reset();
+    state.tableBox = null;
+    state.totalBox = null;
+    state.hasScannedCurrentScene = false;
+    updateHudStatus();
+    renderOverlay();
+    await performScan({ force: true });
+  } catch (err) {
+    showToast(err?.message || "画像の読み込みに失敗しました。");
+  }
+}
+
+/* Summary Drawer */
+function openSummaryDrawer() {
+  if (state.rows.length === 0) {
+    state.rows = DEFAULT_DEMO_ROWS.map((r) => ({ ...r }));
+    recalculateAndRender();
+  } else {
+    renderSummaryDrawerRows();
+  }
+  el.summaryDrawerBackdrop.hidden = false;
+}
+
+function closeSummaryDrawer() {
+  el.summaryDrawerBackdrop.hidden = true;
+}
+
+function renderSummaryDrawerRows() {
+  el.drawerRowsList.innerHTML = "";
+  state.rows.forEach((row, idx) => {
+    const card = document.createElement("div");
+    card.className = "drawer-row-card";
+
+    const top = document.createElement("div");
+    top.className = "drawer-row-top";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "drawer-row-name";
+    nameInput.value = row.label;
+    nameInput.addEventListener("change", () => {
+      state.rows[idx].label = nameInput.value.trim() || `品目 ${idx + 1}`;
+      recalculateAndRender();
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "drawer-row-del";
+    delBtn.textContent = "削除";
+    delBtn.addEventListener("click", () => {
+      state.rows.splice(idx, 1);
+      recalculateAndRender();
+    });
+
+    top.append(nameInput, delBtn);
+
+    const bottom = document.createElement("div");
+    bottom.className = "drawer-row-bottom";
+
+    const priceWrap = document.createElement("div");
+    priceWrap.className = "drawer-price-wrap";
+    priceWrap.append("単価 ¥");
+    const priceInput = document.createElement("input");
+    priceInput.type = "number";
+    priceInput.inputMode = "numeric";
+    priceInput.min = "0";
+    priceInput.className = "drawer-price-input";
+    priceInput.value = String(row.unitPrice);
+    priceInput.addEventListener("input", () => {
+      state.rows[idx].unitPrice = sanitizePrice(priceInput.value);
+      recalculateAndRender();
+    });
+    priceWrap.appendChild(priceInput);
+
+    const stepper = document.createElement("div");
+    stepper.className = "stepper";
+
+    const minusBtn = document.createElement("button");
+    minusBtn.type = "button";
+    minusBtn.textContent = "−";
+    minusBtn.addEventListener("click", () => {
+      state.rows[idx].quantity = Math.max(0, state.rows[idx].quantity - 1);
+      recalculateAndRender();
+    });
+
+    const qtyInput = document.createElement("input");
+    qtyInput.type = "number";
+    qtyInput.inputMode = "numeric";
+    qtyInput.min = "0";
+    qtyInput.value = String(row.quantity);
+    qtyInput.addEventListener("input", () => {
+      state.rows[idx].quantity = sanitizeQuantity(qtyInput.value);
+      recalculateAndRender();
+    });
+
+    const plusBtn = document.createElement("button");
+    plusBtn.type = "button";
+    plusBtn.textContent = "＋";
+    plusBtn.addEventListener("click", () => {
+      state.rows[idx].quantity += 1;
+      recalculateAndRender();
+    });
+
+    stepper.append(minusBtn, qtyInput, plusBtn);
+
+    const subText = document.createElement("div");
+    subText.className = "drawer-row-subtotal";
+    subText.textContent = formatYen(row.subtotal, true);
+
+    bottom.append(priceWrap, stepper, subText);
+    card.append(top, bottom);
+    el.drawerRowsList.appendChild(card);
+  });
+}
+
+/* Quick Cell Editor */
+function openCellEditor(idx) {
+  const row = state.rows[idx];
+  if (!row) return;
+  state.editingRowIndex = idx;
+  el.cellEditorTitle.textContent = `${row.label} の修正`;
+  el.cellQtyInput.value = String(row.quantity);
+  el.cellPriceInput.value = String(row.unitPrice);
+  updateCellEditorPreview();
+  el.cellEditorBackdrop.hidden = false;
+}
+
+function closeCellEditor() {
+  el.cellEditorBackdrop.hidden = true;
+  state.editingRowIndex = -1;
+}
+
+function updateCellEditorPreview() {
+  const q = sanitizeQuantity(el.cellQtyInput.value);
+  const p = sanitizePrice(el.cellPriceInput.value);
+  el.cellPreviewSubtotal.textContent = formatYen(q * p, true);
+}
+
+function saveCellEditor() {
+  const idx = state.editingRowIndex;
+  if (idx >= 0 && state.rows[idx]) {
+    state.rows[idx].quantity = sanitizeQuantity(el.cellQtyInput.value);
+    state.rows[idx].unitPrice = sanitizePrice(el.cellPriceInput.value);
+    recalculateAndRender();
+  }
+  closeCellEditor();
+}
+
+/* Settings Modal */
+function populateModelSelect() {
+  el.modelSelect.innerHTML = "";
+  for (const m of AVAILABLE_MODELS) {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = m.label;
+    el.modelSelect.appendChild(opt);
+  }
+}
+
+function openSettingsModal() {
+  el.apiKeyInput.value = state.settings.apiKey;
+  el.apiKeyInput.type = "password";
+  el.toggleApiKeyBtn.textContent = "表示";
+  el.modelSelect.value = state.settings.model;
+  el.modeSelect.value = state.settings.mode === "local" ? "local" : "auto";
+  el.intervalRange.value = String(state.settings.scanIntervalMs);
+  el.intervalLabel.textContent = `${(state.settings.scanIntervalMs / 1000).toFixed(1)}秒`;
+  el.showQtyBadgesCheck.checked = state.settings.showQuantityBadges;
+  el.showZeroSubtotalsCheck.checked = state.settings.showZeroSubtotals;
+  el.testResultMsg.hidden = true;
+  el.settingsBackdrop.hidden = false;
+}
+
+function closeSettingsModal() {
+  el.settingsBackdrop.hidden = true;
+}
+
+/* Auto-scan monitoring loop */
+function startAutoScanLoop() {
+  setInterval(() => {
+    if (
+      !camera.isActive ||
+      camera.isPaused ||
+      camera.isStaticImage ||
+      !state.settings.autoScan ||
+      state.isScanning
+    ) {
+      overlay.setMoving(false);
+      return;
+    }
+
+    if (el.cameraVideo.readyState < 2 || el.cameraVideo.videoWidth <= 0) return;
+
+    const sample = motion.sample(el.cameraVideo);
+    overlay.setMoving(sample.isMovingFast);
+
+    const now = Date.now();
+    if (sample.isSteady) {
+      if (state.steadySinceMs === 0) state.steadySinceMs = now;
+    } else {
+      state.steadySinceMs = 0;
+      return;
+    }
+
+    const steadyElapsed = now - state.steadySinceMs;
+    const sinceLastScan = now - state.lastScanAt;
+    const needsScan = !state.hasScannedCurrentScene || sample.sceneChanged;
+
+    if (steadyElapsed >= 350 && needsScan && sinceLastScan >= state.settings.scanIntervalMs) {
+      performScan({ force: false });
+    }
+  }, 120);
+}
+
+function bindEvents() {
+  el.statusPillBtn.addEventListener("click", openSettingsModal);
+  el.settingsBtn.addEventListener("click", openSettingsModal);
+
+  el.autoScanBtn.addEventListener("click", () => {
+    state.settings = saveSettings({ autoScan: !state.settings.autoScan });
+    updateHudStatus();
+  });
+
+  el.imageFileInput.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) await handleImageSelected(file);
+  });
+
+  el.retryCameraBtn.addEventListener("click", startCameraFlow);
+  el.pauseResumeBtn.addEventListener("click", handlePauseResumeClick);
+  el.scanNowBtn.addEventListener("click", () => performScan({ force: true }));
+  el.summaryBtn.addEventListener("click", openSummaryDrawer);
+
+  el.closeDrawerBtn.addEventListener("click", closeSummaryDrawer);
+  el.summaryDrawerBackdrop.addEventListener("click", (e) => {
+    if (e.target === el.summaryDrawerBackdrop) closeSummaryDrawer();
+  });
+
+  el.addRowBtn.addEventListener("click", () => {
+    state.rows.push({
+      label: `品目 ${state.rows.length + 1}`,
+      unitPrice: 0,
+      quantity: 1,
+      quantityBox: null,
+      subtotalBox: null,
+    });
+    recalculateAndRender();
+  });
+
+  el.resetQtyBtn.addEventListener("click", () => {
+    state.rows = state.rows.map((r) => ({ ...r, quantity: 0 }));
+    recalculateAndRender();
+  });
+
+  el.closeCellEditorBtn.addEventListener("click", closeCellEditor);
+  el.cellEditorBackdrop.addEventListener("click", (e) => {
+    if (e.target === el.cellEditorBackdrop) closeCellEditor();
+  });
+  el.cellQtyMinusBtn.addEventListener("click", () => {
+    el.cellQtyInput.value = String(Math.max(0, sanitizeQuantity(el.cellQtyInput.value) - 1));
+    updateCellEditorPreview();
+  });
+  el.cellQtyPlusBtn.addEventListener("click", () => {
+    el.cellQtyInput.value = String(sanitizeQuantity(el.cellQtyInput.value) + 1);
+    updateCellEditorPreview();
+  });
+  el.cellQtyInput.addEventListener("input", updateCellEditorPreview);
+  el.cellPriceInput.addEventListener("input", updateCellEditorPreview);
+  document.querySelectorAll(".quick-qty-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      el.cellQtyInput.value = btn.dataset.qty || "0";
+      updateCellEditorPreview();
+    });
+  });
+  el.saveCellEditorBtn.addEventListener("click", saveCellEditor);
+
+  el.closeSettingsBtn.addEventListener("click", closeSettingsModal);
+  el.settingsBackdrop.addEventListener("click", (e) => {
+    if (e.target === el.settingsBackdrop) closeSettingsModal();
+  });
+  el.toggleApiKeyBtn.addEventListener("click", () => {
+    const isHidden = el.apiKeyInput.type === "password";
+    el.apiKeyInput.type = isHidden ? "text" : "password";
+    el.toggleApiKeyBtn.textContent = isHidden ? "隠す" : "表示";
+  });
+  el.intervalRange.addEventListener("input", () => {
+    el.intervalLabel.textContent = `${(Number(el.intervalRange.value) / 1000).toFixed(1)}秒`;
+  });
+
+  el.testApiBtn.addEventListener("click", async () => {
+    el.testResultMsg.hidden = false;
+    el.testResultMsg.className = "test-result";
+    el.testResultMsg.textContent = "接続確認中...";
+    try {
+      await testGeminiConnection(el.apiKeyInput.value, el.modelSelect.value);
+      el.testResultMsg.className = "test-result ok";
+      el.testResultMsg.textContent = "接続成功！このAPIキーとモデルで読み取り可能です。";
+    } catch (err) {
+      el.testResultMsg.className = "test-result err";
+      el.testResultMsg.textContent = err?.message || "接続テストに失敗しました。";
+    }
+  });
+
+  el.saveSettingsBtn.addEventListener("click", () => {
+    state.settings = saveSettings({
+      apiKey: el.apiKeyInput.value,
+      model: el.modelSelect.value,
+      mode: el.modeSelect.value,
+      scanIntervalMs: Number(el.intervalRange.value),
+      showQuantityBadges: el.showQtyBadgesCheck.checked,
+      showZeroSubtotals: el.showZeroSubtotalsCheck.checked,
+    });
+    updateHudStatus();
+    renderOverlay();
+    closeSettingsModal();
+    showToast("設定を保存しました。");
+  });
+
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => renderOverlay()).observe(el.cameraStage);
+  }
+  window.addEventListener("resize", renderOverlay);
+  el.cameraVideo.addEventListener("loadedmetadata", renderOverlay);
+}
+
+function registerServiceWorker() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {
+      // Non-fatal if SW registration fails in dev environments
+    });
+  }
+}
+
+async function init() {
+  populateModelSelect();
+  bindEvents();
+  updateHudStatus();
+  recalculateAndRender();
+  registerServiceWorker();
+  startAutoScanLoop();
+  await startCameraFlow();
+}
+
+init();
