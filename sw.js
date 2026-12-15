@@ -1,4 +1,4 @@
-const CACHE_NAME = "order-ocr-pwa-v8";
+const CACHE_NAME = "order-ocr-pwa-v9";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",

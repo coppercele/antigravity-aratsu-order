@@ -29,6 +29,56 @@ function clusterPeaks(entries, thresh, minGap) {
 }
 
 /**
+ * Separable local-bright-envelope illumination normalization (removes uneven shadows in O(W*H)).
+ */
+export function normalizeIllumination(luma, w, h, radius = 10, minPaperBg = 42) {
+  const len = w * h;
+  const hMax = new Uint8Array(len);
+  const localMax = new Uint8Array(len);
+
+  // Horizontal sliding max (±radius)
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(w - 1, x + radius);
+      let m = 0;
+      for (let k = x0; k <= x1; k++) {
+        const v = luma[row + k];
+        if (v > m) m = v;
+      }
+      hMax[row + x] = m;
+    }
+  }
+
+  // Vertical sliding max (±radius)
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(h - 1, y + radius);
+    for (let x = 0; x < w; x++) {
+      let m = 0;
+      for (let k = y0; k <= y1; k++) {
+        const v = hMax[k * w + x];
+        if (v > m) m = v;
+      }
+      localMax[y * w + x] = m;
+    }
+  }
+
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    const bg = localMax[i];
+    if (bg < minPaperBg) {
+      out[i] = luma[i];
+    } else {
+      const norm = Math.round((luma[i] / bg) * 235);
+      out[i] = norm > 255 ? 255 : norm;
+    }
+  }
+  return out;
+}
+
+/**
  * Pure tilt-tolerant ruled-table grid detector operating on a grayscale luma buffer.
  * Returns normalized 0..1000 boxes for table, price candidates, quantity, subtotal, and total.
  */
@@ -46,22 +96,23 @@ export function detectTableGridFromLuma(luma, w, h) {
 
   if (!luma || w < 80 || h < 80) return emptyResult;
 
-  // 1. Local-contrast dark-on-paper masks (ignores dark desk/keyboard surroundings)
+  // 1. Flat-field shadow removal + local-contrast dark-on-paper masks
+  const flat = normalizeIllumination(luma, w, h, 10, 42);
   const hmask = new Uint8Array(w * h);
   const vmask = new Uint8Array(w * h);
 
   for (let y = 5; y < h - 5; y++) {
     const row = y * w;
     for (let x = 5; x < w - 5; x++) {
-      const v = luma[row + x];
-      const up = luma[(y - 4) * w + x];
-      const dn = luma[(y + 4) * w + x];
-      if (up > 85 && dn > 85 && up - v > 10 && dn - v > 10) {
+      const v = flat[row + x];
+      const up = flat[(y - 4) * w + x];
+      const dn = flat[(y + 4) * w + x];
+      if (up > 130 && dn > 130 && up - v > 14 && dn - v > 14) {
         hmask[row + x] = 1;
       }
-      const lt = luma[row + x - 4];
-      const rt = luma[row + x + 4];
-      if (lt > 85 && rt > 85 && lt - v > 10 && rt - v > 10) {
+      const lt = flat[row + x - 4];
+      const rt = flat[row + x + 4];
+      if (lt > 130 && rt > 130 && lt - v > 14 && rt - v > 14) {
         vmask[row + x] = 1;
       }
     }
@@ -123,7 +174,7 @@ export function detectTableGridFromLuma(luma, w, h) {
   let endBand = bandVHits.length;
   while (endBand > startBand && bandVHits[endBand - 1] < 4) endBand--;
 
-  const tableH = hPeaks.slice(startBand, endBand + 1);
+  let tableH = hPeaks.slice(startBand, endBand + 1);
   if (tableH.length < 4) return emptyResult;
 
   // 4. Tilt-tolerant vertical line detection inside trimmed table vertical span
@@ -159,6 +210,52 @@ export function detectTableGridFromLuma(luma, w, h) {
 
   const yAtX = (hLine, x) => hLine.pos + (hLine.slope * (x - w / 2)) / w;
   const xAtY = (vLine, y) => vLine.pos + (vLine.slope * (y - midY)) / spanY;
+
+  // Strict band-to-vLine alignment trim (peels off non-table underlines like 氏名 / TEL even under shadows)
+  const bandVMatchStatus = (hTop, hBot) => {
+    const y0 = Math.round(hTop.pos + 3);
+    const y1 = Math.round(hBot.pos - 3);
+    const bH = y1 - y0;
+    if (bH < 3) return { matched: 0, outerMatched: false };
+    let matched = 0;
+    let firstMatched = false;
+    let lastMatched = false;
+    for (let vi = 0; vi < vLines.length; vi++) {
+      const vLine = vLines[vi];
+      let hits = 0;
+      for (let y = y0; y <= y1; y++) {
+        const cx = Math.round(xAtY(vLine, y));
+        let found = false;
+        for (let dx = -2; dx <= 2; dx++) {
+          const xx = cx + dx;
+          if (xx >= 0 && xx < w && vmask[y * w + xx]) {
+            found = true;
+            break;
+          }
+        }
+        if (found) hits++;
+      }
+      if (hits >= bH * 0.45) {
+        matched++;
+        if (vi === 0) firstMatched = true;
+        if (vi === vLines.length - 1) lastMatched = true;
+      }
+    }
+    return { matched, outerMatched: firstMatched && lastMatched };
+  };
+
+  const minBandVMatches = Math.max(2, Math.ceil(vLines.length * 0.6));
+  while (tableH.length >= 4) {
+    const st = bandVMatchStatus(tableH[0], tableH[1]);
+    if (st.matched >= minBandVMatches) break;
+    tableH = tableH.slice(1);
+  }
+  while (tableH.length >= 4) {
+    const st = bandVMatchStatus(tableH[tableH.length - 2], tableH[tableH.length - 1]);
+    if (st.outerMatched && st.matched >= 2) break;
+    tableH = tableH.slice(0, -1);
+  }
+  if (tableH.length < 4) return emptyResult;
   const normY = (y) => Math.max(0, Math.min(1000, Math.round((y / h) * 1000)));
   const normX = (x) => Math.max(0, Math.min(1000, Math.round((x / w) * 1000)));
 
@@ -271,6 +368,44 @@ export function detectTableGridFromCanvas(sourceCanvas) {
 }
 
 /**
+ * 4-quadrant 85th-percentile bilinear plane flattener for cell images (immune to monotonic shadow ramps).
+ */
+export function flattenCellIllumination(luma, sw, sh) {
+  const mx = Math.max(1, sw >> 1);
+  const my = Math.max(1, sh >> 1);
+  const q85 = (x0, x1, y0, y1) => {
+    const vals = [];
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        vals.push(luma[y * sw + x]);
+      }
+    }
+    if (vals.length === 0) return 200;
+    vals.sort((a, b) => a - b);
+    return vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.65))] || 200;
+  };
+
+  const pTL = q85(0, mx, 0, my);
+  const pTR = q85(mx, sw, 0, my);
+  const pBL = q85(0, mx, my, sh);
+  const pBR = q85(mx, sw, my, sh);
+
+  const out = new Uint8Array(sw * sh);
+  for (let y = 0; y < sh; y++) {
+    const ty = sh > 1 ? (y - sh * 0.25) / (sh * 0.5) : 0.5;
+    for (let x = 0; x < sw; x++) {
+      const tx = sw > 1 ? (x - sw * 0.25) / (sw * 0.5) : 0.5;
+      const top = pTL * (1 - tx) + pTR * tx;
+      const bot = pBL * (1 - tx) + pBR * tx;
+      const bg = Math.max(35, Math.min(255, top * (1 - ty) + bot * ty));
+      const norm = Math.round((luma[y * sw + x] / bg) * 235);
+      out[y * sw + x] = norm > 255 ? 255 : norm;
+    }
+  }
+  return out;
+}
+
+/**
  * Pure cell image analyzer: adaptive pencil-friendly thresholding, ruled-line band stripping,
  * speckle removal, empty-cell rejection, and geometric stick-'1' detection.
  */
@@ -279,9 +414,11 @@ export function analyzeCellLuma(luma, sw, sh, { isQuantity = false } = {}) {
   if (!luma || sw < 4 || sh < 4) return empty;
 
   const len = sw * sh;
+  const flatLuma = flattenCellIllumination(luma, sw, sh);
+
   const hist = new Uint32Array(256);
   for (let i = 0; i < len; i++) {
-    hist[luma[i]]++;
+    hist[flatLuma[i]]++;
   }
 
   // 85th-percentile paper background luminance
@@ -300,7 +437,7 @@ export function analyzeCellLuma(luma, sw, sh, { isQuantity = false } = {}) {
   let minInner = paperBg;
   for (let y = 1; y < sh - 1; y++) {
     for (let x = 1; x < sw - 1; x++) {
-      const v = luma[y * sw + x];
+      const v = flatLuma[y * sw + x];
       if (v < minInner) minInner = v;
     }
   }
@@ -315,7 +452,7 @@ export function analyzeCellLuma(luma, sw, sh, { isQuantity = false } = {}) {
 
   const ink = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
-    if (paperBg - luma[i] > diffThresh) {
+    if (paperBg - flatLuma[i] > diffThresh) {
       ink[i] = 1;
     }
   }
@@ -417,6 +554,7 @@ export function analyzeCellLuma(luma, sw, sh, { isQuantity = false } = {}) {
     isEmpty: false,
     paperBg,
     minInner,
+    flatLuma,
     ink: cleaned,
     sw,
     sh,
@@ -469,7 +607,7 @@ function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.12, is
     return { isEmpty: true, canvas: null, analysis };
   }
 
-  let { ink, minIx, minIy, inkW, inkH, inkCount, paperBg, minInner } = analysis;
+  let { ink, minIx, minIy, inkW, inkH, inkCount, paperBg, minInner, flatLuma } = analysis;
 
   if (!isQuantity) {
     // Smooth contrast-stretched grayscale preserves italic curves & commas on printed prices
@@ -491,7 +629,7 @@ function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.12, is
 
     for (let y = 0; y < ch; y++) {
       for (let x = 0; x < cw; x++) {
-        const v = luma[(y0 + y) * sw + (x0 + x)];
+        const v = flatLuma[(y0 + y) * sw + (x0 + x)];
         const stretched = v <= low ? 0 : v >= high ? 255 : Math.round(((v - low) * 255) / span);
         const p = (y * cw + x) * 4;
         outImg.data[p] = stretched;

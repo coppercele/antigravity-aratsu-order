@@ -18,6 +18,8 @@ export class CameraController {
     this.isPaused = false;
     this.isStaticImage = false;
     this.isActive = false;
+    this.torchSupported = false;
+    this.torchOn = false;
 
     // Critical attributes for iOS Safari inline playback
     this.video.playsInline = true;
@@ -79,6 +81,27 @@ export class CameraController {
     this.isStaticImage = false;
     this.freezeCanvas.hidden = true;
     this.video.hidden = false;
+
+    this.torchSupported = false;
+    this.torchOn = false;
+    try {
+      const track = this.stream.getVideoTracks()[0];
+      const caps = typeof track?.getCapabilities === "function" ? track.getCapabilities() : null;
+      this.torchSupported = Boolean(caps && caps.torch);
+    } catch {
+      this.torchSupported = false;
+    }
+  }
+
+  async setTorch(enabled) {
+    const track = this.stream?.getVideoTracks?.()[0];
+    if (!track || !this.torchSupported) {
+      this.torchOn = false;
+      return false;
+    }
+    await track.applyConstraints({ advanced: [{ torch: Boolean(enabled) }] });
+    this.torchOn = Boolean(enabled);
+    return this.torchOn;
   }
 
   /**
@@ -192,6 +215,8 @@ export class CameraController {
     this.isActive = false;
     this.isPaused = false;
     this.isStaticImage = false;
+    this.torchOn = false;
+    this.torchSupported = false;
   }
 
   getActiveElement() {

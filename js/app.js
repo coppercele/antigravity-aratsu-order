@@ -22,6 +22,7 @@ const el = {
   priceLockBtn: document.getElementById("priceLockBtn"),
   imageFileInput: document.getElementById("imageFileInput"),
   qrBtn: document.getElementById("qrBtn"),
+  torchBtn: document.getElementById("torchBtn"),
   settingsBtn: document.getElementById("settingsBtn"),
 
   cameraStage: document.getElementById("cameraStage"),
@@ -103,6 +104,7 @@ const state = {
   steadySinceMs: 0,
   lockedPrices: null,
   lastScanElapsedMs: 0,
+  userDisabledTorch: false,
   editingRowIndex: -1,
   toastTimer: null,
   abortController: null,
@@ -198,6 +200,10 @@ function updateHudStatus() {
   el.priceLockBtn.setAttribute("aria-pressed", String(isLocked));
   el.priceLockBtn.textContent = isLocked ? "単価🔒" : "単価";
   el.drawerPriceLockBtn.textContent = isLocked ? "単価ロック ON" : "単価ロック OFF";
+
+  el.torchBtn.hidden = !camera.torchSupported;
+  el.torchBtn.classList.toggle("is-torch-on", camera.torchOn);
+  el.torchBtn.setAttribute("aria-pressed", String(camera.torchOn));
 
   el.pauseResumeBtn.classList.toggle("is-live", !camera.isPaused);
   el.pauseResumeBtn.classList.toggle("is-paused", camera.isPaused);
@@ -295,12 +301,22 @@ async function performScan({ force = false } = {}) {
   }
 }
 
+async function syncAutoTorch(shouldBeOn) {
+  if (!camera.torchSupported) return;
+  if (shouldBeOn && !state.userDisabledTorch && !camera.torchOn) {
+    await camera.setTorch(true).catch(() => {});
+  } else if (!shouldBeOn && camera.torchOn) {
+    await camera.setTorch(false).catch(() => {});
+  }
+}
+
 async function startCameraFlow() {
   el.cameraFallback.hidden = true;
   try {
     await camera.start();
     motion.reset();
     state.hasScannedCurrentScene = false;
+    await syncAutoTorch(true);
     updateHudStatus();
     renderOverlay();
   } catch (err) {
@@ -314,6 +330,7 @@ async function handlePauseResumeClick() {
   if (!camera.isPaused) {
     camera.pause();
     overlay.setMoving(false);
+    await syncAutoTorch(false);
     updateHudStatus();
     renderOverlay();
     if (!state.hasScannedCurrentScene) {
@@ -325,6 +342,7 @@ async function handlePauseResumeClick() {
       el.cameraFallback.hidden = true;
       motion.reset();
       state.steadySinceMs = 0;
+      await syncAutoTorch(true);
       updateHudStatus();
       renderOverlay();
     } catch (err) {
@@ -344,6 +362,7 @@ async function handleImageSelected(file) {
     state.tableBox = null;
     state.totalBox = null;
     state.hasScannedCurrentScene = false;
+    await syncAutoTorch(false);
     updateHudStatus();
     renderOverlay();
     await performScan({ force: true });
@@ -613,6 +632,16 @@ function togglePriceLock() {
 function bindEvents() {
   el.statusPillBtn.addEventListener("click", openSettingsModal);
   el.qrBtn.addEventListener("click", openQrModal);
+  el.torchBtn.addEventListener("click", async () => {
+    try {
+      const next = !camera.torchOn;
+      await camera.setTorch(next);
+      state.userDisabledTorch = !next;
+      updateHudStatus();
+    } catch {
+      showToast("この端末ではライト制御を利用できません。");
+    }
+  });
   el.settingsBtn.addEventListener("click", openSettingsModal);
 
   el.autoScanBtn.addEventListener("click", () => {
