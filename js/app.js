@@ -4,15 +4,15 @@ import {
   getEffectiveEngine,
   loadSettings,
   saveSettings,
-} from "./config.js?v=10";
-import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=10";
-import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=10";
-import { MotionDetector } from "./motion.js?v=10";
-import { CameraController } from "./camera.js?v=10";
-import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=10";
-import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=10";
-import { OverlayRenderer } from "./overlay.js?v=10";
-import { renderQrToCanvas } from "./qrcode.js?v=10";
+} from "./config.js?v=11";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=11";
+import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=11";
+import { MotionDetector } from "./motion.js?v=11";
+import { CameraController } from "./camera.js?v=11";
+import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=11";
+import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=11";
+import { OverlayRenderer } from "./overlay.js?v=11";
+import { renderQrToCanvas } from "./qrcode.js?v=11";
 
 const el = {
   statusPillBtn: document.getElementById("statusPillBtn"),
@@ -786,6 +786,9 @@ function bindEvents() {
     new ResizeObserver(() => renderOverlay()).observe(el.cameraStage);
   }
   window.addEventListener("resize", renderOverlay);
+  window.visualViewport?.addEventListener("resize", () => {
+    renderOverlay();
+  });
   el.cameraVideo.addEventListener("loadedmetadata", renderOverlay);
 
   // iOS Standalone PWA: resume camera stream if suspended when returning from background
