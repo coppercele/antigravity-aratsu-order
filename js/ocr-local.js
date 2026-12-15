@@ -1,10 +1,12 @@
-import { DEFAULT_DEMO_ROWS } from "./config.js?v=12";
-import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=12";
+import { DEFAULT_DEMO_ROWS } from "./config.js?v=13";
+import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=13";
 
 const TESSERACT_CDN = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+const FAST_LANG_PATH = "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_fast";
 
 let tesseractScriptPromise = null;
 let workerPoolPromise = null;
+let activeProgressCb = null;
 
 function clusterPeaks(entries, thresh, minGap) {
   const peaks = [];
@@ -727,37 +729,46 @@ function loadTesseractScript() {
   return tesseractScriptPromise;
 }
 
+async function createFastWorker(Tesseract, onLog) {
+  try {
+    const w = await Tesseract.createWorker("eng", 1, {
+      langPath: FAST_LANG_PATH,
+      logger: onLog,
+    });
+    w._lastParamsKey = "";
+    return w;
+  } catch {
+    const w = await Tesseract.createWorker("eng", 1, { logger: onLog });
+    w._lastParamsKey = "";
+    return w;
+  }
+}
+
 async function getWorkerPool(onProgress) {
+  if (onProgress) activeProgressCb = onProgress;
   if (workerPoolPromise) return workerPoolPromise;
 
   workerPoolPromise = (async () => {
-    if (onProgress) onProgress("OCRエンジン読込中...");
+    if (activeProgressCb) activeProgressCb("OCRエンジン読込中...");
     const Tesseract = await loadTesseractScript();
     const isIOS = typeof navigator !== "undefined" && /iP(hone|ad|od)/i.test(navigator.userAgent);
     const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
-    const poolSize = isIOS ? 2 : Math.min(3, Math.max(2, cores >= 6 ? 3 : 2));
+    const targetPoolSize = isIOS ? 2 : Math.min(3, Math.max(2, cores >= 6 ? 3 : 2));
 
     let reportedPct = -1;
-    const workers = await Promise.all(
-      Array.from({ length: poolSize }, (_, idx) =>
-        Tesseract.createWorker("eng", 1, {
-          logger: (m) => {
-            if (idx === 0 && onProgress && m.status === "loading language traineddata") {
-              const pct = Math.round((m.progress || 0) * 100);
-              if (pct !== reportedPct) {
-                reportedPct = pct;
-                onProgress(`OCR辞書読込中 ${pct}%`);
-              }
-            }
-          },
-        }).then((w) => {
-          w._lastParamsKey = "";
-          return w;
-        })
-      )
-    );
+    const onLog = (m) => {
+      if (activeProgressCb && m.status === "loading language traineddata") {
+        const pct = Math.round((m.progress || 0) * 100);
+        if (pct !== reportedPct) {
+          reportedPct = pct;
+          activeProgressCb(`OCR辞書読込中 ${pct}%`);
+        }
+      }
+    };
 
-    const idle = [...workers];
+    // Start Worker #1 alone first so first scan begins immediately without IndexedDB/WASM contention
+    const firstWorker = await createFastWorker(Tesseract, onLog);
+    const idle = [firstWorker];
     const waiters = [];
 
     const acquire = () => {
@@ -774,8 +785,22 @@ async function getWorkerPool(onProgress) {
       }
     };
 
+    // Lazily spawn remaining worker(s) sequentially in background after dictionary is cached
+    if (targetPoolSize > 1) {
+      (async () => {
+        for (let i = 1; i < targetPoolSize; i++) {
+          try {
+            const extraWorker = await createFastWorker(Tesseract);
+            release(extraWorker);
+          } catch {
+            break;
+          }
+        }
+      })();
+    }
+
     return {
-      size: poolSize,
+      size: targetPoolSize,
       async run(taskFn) {
         const worker = await acquire();
         try {

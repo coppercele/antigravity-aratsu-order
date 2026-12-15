@@ -479,6 +479,27 @@ label[role="button"] {
   background: linear-gradient(135deg, #10b981, #059669);
 }
 
+.bottom-right {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.version-badge {
+  font-size: 10px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-muted);
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid var(--border);
+  padding: 2px 5px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .scan-btn {
   justify-self: end;
   display: inline-flex;

@@ -1,18 +1,19 @@
 import {
+  APP_VERSION,
   AVAILABLE_MODELS,
   DEFAULT_DEMO_ROWS,
   getEffectiveEngine,
   loadSettings,
   saveSettings,
-} from "./config.js?v=12";
-import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=12";
-import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=12";
-import { MotionDetector } from "./motion.js?v=12";
-import { CameraController } from "./camera.js?v=12";
-import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=12";
-import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=12";
-import { OverlayRenderer } from "./overlay.js?v=12";
-import { renderQrToCanvas } from "./qrcode.js?v=12";
+} from "./config.js?v=13";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=13";
+import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=13";
+import { MotionDetector } from "./motion.js?v=13";
+import { CameraController } from "./camera.js?v=13";
+import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=13";
+import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=13";
+import { OverlayRenderer } from "./overlay.js?v=13";
+import { renderQrToCanvas } from "./qrcode.js?v=13";
 
 const el = {
   statusPillBtn: document.getElementById("statusPillBtn"),
@@ -43,6 +44,7 @@ const el = {
   pauseResumeBtn: document.getElementById("pauseResumeBtn"),
   pauseBtnIcon: document.getElementById("pauseBtnIcon"),
   pauseBtnText: document.getElementById("pauseBtnText"),
+  appVersionBadge: document.getElementById("appVersionBadge"),
   scanNowBtn: document.getElementById("scanNowBtn"),
   scanSpinner: document.getElementById("scanSpinner"),
   scanBtnText: document.getElementById("scanBtnText"),
@@ -837,6 +839,9 @@ function registerServiceWorker() {
 
 async function init() {
   try {
+    if (el.appVersionBadge) {
+      el.appVersionBadge.textContent = APP_VERSION;
+    }
     populateModelSelect();
     bindEvents();
     updateHudStatus();

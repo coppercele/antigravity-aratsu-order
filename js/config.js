@@ -1,3 +1,4 @@
+export const APP_VERSION = "V13";
 export const SETTINGS_STORAGE_KEY = "order_ocr_pwa_settings_v1";
 
 export const AVAILABLE_MODELS = [
