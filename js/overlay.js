@@ -1,10 +1,10 @@
-import { formatYen } from "./calculator.js?v=11";
+import { formatYen } from "./calculator.js?v=12";
 import {
   computeDisplayTransform,
   inferFallbackTotalBox,
   normalizedBoxToPixels,
   sanitizeBox,
-} from "./geometry.js?v=11";
+} from "./geometry.js?v=12";
 
 /**
  * Renders aligned subtotal, quantity-badge, and grand-total overlays over the camera/canvas stage.
@@ -73,9 +73,10 @@ export class OverlayRenderer {
         if (pricePx) {
           const isZeroPrice = row.unitPrice <= 0;
           const priceText = formatYen(row.unitPrice, true);
+          const innerW = Math.max(12, pricePx.width - 8);
           const priceFontSize = Math.max(
-            9,
-            Math.min(20, pricePx.height * 0.54, pricePx.width / Math.max(2.2, priceText.length * 0.62))
+            8,
+            Math.min(20, pricePx.height * 0.54, innerW / Math.max(2.2, priceText.length * 0.68))
           );
 
           const priceCell = document.createElement("button");
@@ -126,9 +127,10 @@ export class OverlayRenderer {
       if (subPx) {
         const isZero = row.quantity <= 0 || row.subtotal <= 0;
         const text = isZero && !showZeroSubtotals ? "—" : formatYen(row.subtotal, true);
+        const innerW = Math.max(12, subPx.width - 10);
         const fontSize = Math.max(
-          10,
-          Math.min(24, subPx.height * 0.56, subPx.width / Math.max(2.2, text.length * 0.62))
+          9,
+          Math.min(24, subPx.height * 0.56, innerW / Math.max(2.2, text.length * 0.66))
         );
 
         const cell = document.createElement("button");
@@ -155,9 +157,10 @@ export class OverlayRenderer {
       const totalPx = normalizedBoxToPixels(resolvedTotalBox, transform);
       if (totalPx) {
         const totalText = formatYen(grandTotal, true);
+        const innerW = Math.max(16, totalPx.width - 14);
         const fontSize = Math.max(
-          12,
-          Math.min(28, totalPx.height * 0.58, totalPx.width / Math.max(3, totalText.length * 0.6))
+          11,
+          Math.min(28, totalPx.height * 0.58, innerW / Math.max(3, totalText.length * 0.65))
         );
 
         const totalCell = document.createElement("button");

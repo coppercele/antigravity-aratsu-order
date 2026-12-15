@@ -1,5 +1,5 @@
-import { DEFAULT_DEMO_ROWS } from "./config.js?v=11";
-import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=11";
+import { DEFAULT_DEMO_ROWS } from "./config.js?v=12";
+import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=12";
 
 const TESSERACT_CDN = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
 
@@ -733,8 +733,9 @@ async function getWorkerPool(onProgress) {
   workerPoolPromise = (async () => {
     if (onProgress) onProgress("OCRエンジン読込中...");
     const Tesseract = await loadTesseractScript();
+    const isIOS = typeof navigator !== "undefined" && /iP(hone|ad|od)/i.test(navigator.userAgent);
     const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
-    const poolSize = Math.min(3, Math.max(2, cores >= 6 ? 3 : 2));
+    const poolSize = isIOS ? 2 : Math.min(3, Math.max(2, cores >= 6 ? 3 : 2));
 
     let reportedPct = -1;
     const workers = await Promise.all(
@@ -828,7 +829,7 @@ export function parseOcrPrice(rawText) {
 /**
  * Browser-side Local OCR: detects table grid, reads printed prices & handwritten quantities in parallel.
  */
-export async function scanLocalOcr({ canvas, previousRows, lockedPrices, onProgress } = {}) {
+export async function scanLocalOcr({ canvas, previousRows, lockedPrices, onProgress, onGridDetected } = {}) {
   const grid = detectTableGridFromCanvas(canvas);
   if (!grid.detected) {
     return {
@@ -839,6 +840,10 @@ export async function scanLocalOcr({ canvas, previousRows, lockedPrices, onProgr
       rows: [],
       totalBox: null,
     };
+  }
+
+  if (typeof onGridDetected === "function") {
+    onGridDetected(grid);
   }
 
   const rowCount = grid.itemRowCount;

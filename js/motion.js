@@ -6,8 +6,8 @@ const SAMPLE_SIZE = 64;
 export class MotionDetector {
   constructor(options = {}) {
     this.steadyThreshold = options.steadyThreshold ?? 6.5;
-    this.changeThreshold = options.changeThreshold ?? 11.0;
-    this.movingBlurThreshold = options.movingBlurThreshold ?? 16.0;
+    this.changeThreshold = options.changeThreshold ?? 5.5;
+    this.movingBlurThreshold = options.movingBlurThreshold ?? 12.0;
 
     this._canvas = document.createElement("canvas");
     this._canvas.width = SAMPLE_SIZE;
@@ -59,6 +59,7 @@ export class MotionDetector {
       frameDiff,
       sceneDiff,
       isSteady: frameDiff <= this.steadyThreshold,
+      isMoved: frameDiff > 3.8,
       isMovingFast: frameDiff >= this.movingBlurThreshold,
       sceneChanged: sceneDiff >= this.changeThreshold,
     };

@@ -4,15 +4,15 @@ import {
   getEffectiveEngine,
   loadSettings,
   saveSettings,
-} from "./config.js?v=11";
-import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=11";
-import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=11";
-import { MotionDetector } from "./motion.js?v=11";
-import { CameraController } from "./camera.js?v=11";
-import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=11";
-import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=11";
-import { OverlayRenderer } from "./overlay.js?v=11";
-import { renderQrToCanvas } from "./qrcode.js?v=11";
+} from "./config.js?v=12";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=12";
+import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=12";
+import { MotionDetector } from "./motion.js?v=12";
+import { CameraController } from "./camera.js?v=12";
+import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=12";
+import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=12";
+import { OverlayRenderer } from "./overlay.js?v=12";
+import { renderQrToCanvas } from "./qrcode.js?v=12";
 
 const el = {
   statusPillBtn: document.getElementById("statusPillBtn"),
@@ -103,6 +103,7 @@ const state = {
   hasScannedCurrentScene: false,
   lastScanAt: 0,
   steadySinceMs: 0,
+  sawMotionSinceLastScan: false,
   lockedPrices: null,
   lastScanElapsedMs: 0,
   userDisabledTorch: false,
@@ -227,6 +228,7 @@ async function performScan({ force = false } = {}) {
   if (width <= 0 || height <= 0) return;
 
   state.isScanning = true;
+  state.sawMotionSinceLastScan = false;
   state.lastScanAt = Date.now();
   updateHudStatus();
 
@@ -256,6 +258,19 @@ async function performScan({ force = false } = {}) {
         canvas: frame.canvas,
         previousRows: state.rows,
         lockedPrices: state.settings.lockUnitPrices ? state.lockedPrices : null,
+        onGridDetected: (grid) => {
+          if (grid.detected && state.rows.length === grid.itemRowCount) {
+            state.tableBox = grid.tableBox;
+            state.totalBox = grid.totalBox;
+            state.rows = state.rows.map((r, idx) => ({
+              ...r,
+              quantityBox: grid.quantityBoxes[idx],
+              subtotalBox: grid.subtotalBoxes[idx],
+              priceBox: grid.priceColumnCandidates.length === 1 ? grid.priceBoxes[idx] : r.priceBox,
+            }));
+            renderOverlay();
+          }
+        },
         onProgress: (msg) => {
           el.statusText.textContent = msg;
         },
@@ -597,6 +612,9 @@ function startAutoScanLoop() {
 
     const sample = motion.sample(el.cameraVideo);
     overlay.setMoving(sample.isMovingFast);
+    if (!sample.isSteady || sample.isMoved) {
+      state.sawMotionSinceLastScan = true;
+    }
 
     const now = Date.now();
     if (sample.isSteady) {
@@ -608,9 +626,15 @@ function startAutoScanLoop() {
 
     const steadyElapsed = now - state.steadySinceMs;
     const sinceLastScan = now - state.lastScanAt;
-    const needsScan = !state.hasScannedCurrentScene || sample.sceneChanged;
+    const needsScan =
+      !state.hasScannedCurrentScene || sample.sceneChanged || state.sawMotionSinceLastScan;
+    const isLocal = getEffectiveEngine(state.settings) === "local";
+    const cooldownMs =
+      isLocal && state.sawMotionSinceLastScan
+        ? Math.min(state.settings.scanIntervalMs, 700)
+        : state.settings.scanIntervalMs;
 
-    if (steadyElapsed >= 180 && needsScan && sinceLastScan >= state.settings.scanIntervalMs) {
+    if (steadyElapsed >= 180 && needsScan && sinceLastScan >= cooldownMs) {
       performScan({ force: false });
     }
   }, 80);
