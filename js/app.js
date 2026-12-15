@@ -4,15 +4,15 @@ import {
   getEffectiveEngine,
   loadSettings,
   saveSettings,
-} from "./config.js";
-import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js";
-import { computeDisplayTransform, computeGuideRect } from "./geometry.js";
-import { MotionDetector } from "./motion.js";
-import { CameraController } from "./camera.js";
-import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js";
-import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js";
-import { OverlayRenderer } from "./overlay.js";
-import { renderQrToCanvas } from "./qrcode.js";
+} from "./config.js?v=10";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=10";
+import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=10";
+import { MotionDetector } from "./motion.js?v=10";
+import { CameraController } from "./camera.js?v=10";
+import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=10";
+import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=10";
+import { OverlayRenderer } from "./overlay.js?v=10";
+import { renderQrToCanvas } from "./qrcode.js?v=10";
 
 const el = {
   statusPillBtn: document.getElementById("statusPillBtn"),
@@ -35,6 +35,7 @@ const el = {
   cameraFallback: document.getElementById("cameraFallback"),
   fallbackMessage: document.getElementById("fallbackMessage"),
   retryCameraBtn: document.getElementById("retryCameraBtn"),
+  hardReloadBtn: document.getElementById("hardReloadBtn"),
 
   summaryBtn: document.getElementById("summaryBtn"),
   summaryCountBadge: document.getElementById("summaryCountBadge"),
@@ -148,14 +149,16 @@ function renderOverlay() {
 
   const transform = computeDisplayTransform(stageRect.width, stageRect.height, sourceW, sourceH);
   const guide = computeGuideRect(transform, 0.1);
-  if (guide) {
-    el.scanGuideBox.hidden = false;
-    el.scanGuideBox.style.left = `${guide.left}px`;
-    el.scanGuideBox.style.top = `${guide.top}px`;
-    el.scanGuideBox.style.width = `${guide.width}px`;
-    el.scanGuideBox.style.height = `${guide.height}px`;
-  } else {
-    el.scanGuideBox.hidden = true;
+  if (el.scanGuideBox) {
+    if (guide) {
+      el.scanGuideBox.hidden = false;
+      el.scanGuideBox.style.left = `${guide.left}px`;
+      el.scanGuideBox.style.top = `${guide.top}px`;
+      el.scanGuideBox.style.width = `${guide.width}px`;
+      el.scanGuideBox.style.height = `${guide.height}px`;
+    } else {
+      el.scanGuideBox.hidden = true;
+    }
   }
 
   overlay.setPaused(camera.isPaused);
@@ -201,9 +204,11 @@ function updateHudStatus() {
   el.priceLockBtn.textContent = isLocked ? "単価🔒" : "単価";
   el.drawerPriceLockBtn.textContent = isLocked ? "単価ロック ON" : "単価ロック OFF";
 
-  el.torchBtn.hidden = !camera.torchSupported;
-  el.torchBtn.classList.toggle("is-torch-on", camera.torchOn);
-  el.torchBtn.setAttribute("aria-pressed", String(camera.torchOn));
+  if (el.torchBtn) {
+    el.torchBtn.hidden = !camera.torchSupported;
+    el.torchBtn.classList.toggle("is-torch-on", camera.torchOn);
+    el.torchBtn.setAttribute("aria-pressed", String(camera.torchOn));
+  }
 
   el.pauseResumeBtn.classList.toggle("is-live", !camera.isPaused);
   el.pauseResumeBtn.classList.toggle("is-paused", camera.isPaused);
@@ -632,7 +637,7 @@ function togglePriceLock() {
 function bindEvents() {
   el.statusPillBtn.addEventListener("click", openSettingsModal);
   el.qrBtn.addEventListener("click", openQrModal);
-  el.torchBtn.addEventListener("click", async () => {
+  el.torchBtn?.addEventListener("click", async () => {
     try {
       const next = !camera.torchOn;
       await camera.setTorch(next);
@@ -642,7 +647,7 @@ function bindEvents() {
       showToast("この端末ではライト制御を利用できません。");
     }
   });
-  el.settingsBtn.addEventListener("click", openSettingsModal);
+  el.settingsBtn?.addEventListener("click", openSettingsModal);
 
   el.autoScanBtn.addEventListener("click", () => {
     state.settings = saveSettings({ autoScan: !state.settings.autoScan });
@@ -782,6 +787,17 @@ function bindEvents() {
   }
   window.addEventListener("resize", renderOverlay);
   el.cameraVideo.addEventListener("loadedmetadata", renderOverlay);
+
+  // iOS Standalone PWA: resume camera stream if suspended when returning from background
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && !camera.isPaused && !camera.isStaticImage) {
+      const tracks = camera.stream?.getVideoTracks?.() || [];
+      const hasLive = tracks.some((t) => t.readyState === "live");
+      if (!hasLive) {
+        startCameraFlow();
+      }
+    }
+  });
 }
 
 function registerServiceWorker() {
@@ -793,15 +809,28 @@ function registerServiceWorker() {
 }
 
 async function init() {
-  populateModelSelect();
-  bindEvents();
-  updateHudStatus();
-  recalculateAndRender();
-  registerServiceWorker();
-  startAutoScanLoop();
-  await startCameraFlow();
-  if (getEffectiveEngine(state.settings) === "local") {
-    prewarmLocalOcr();
+  try {
+    populateModelSelect();
+    bindEvents();
+    updateHudStatus();
+    window.__ORDER_OCR_BOOTED__ = true;
+    recalculateAndRender();
+    registerServiceWorker();
+    startAutoScanLoop();
+    await startCameraFlow();
+    if (getEffectiveEngine(state.settings) === "local") {
+      prewarmLocalOcr();
+    }
+  } catch (err) {
+    if (el.fallbackMessage) {
+      el.fallbackMessage.textContent = err?.message || "アプリの初期化に失敗しました。";
+    }
+    if (el.cameraFallback) {
+      el.cameraFallback.hidden = false;
+    }
+    if (el.statusText) {
+      el.statusText.textContent = "初期化エラー";
+    }
   }
 }
 

@@ -6,6 +6,20 @@ export class CameraError extends Error {
   }
 }
 
+function withTimeout(promise, ms, timeoutMessage) {
+  let timer = null;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new CameraError(timeoutMessage, "CAMERA_TIMEOUT"));
+      }, ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 /**
  * Manages rear camera stream, instant freeze-frame canvas pause/resume, and static image loading.
  */
@@ -53,10 +67,17 @@ export class CameraController {
     let lastErr = null;
     for (const constraints of constraintsList) {
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+        this.stream = await withTimeout(
+          navigator.mediaDevices.getUserMedia(constraints),
+          10000,
+          "カメラの起動がタイムアウトしました。「カメラを起動」ボタンをタップしてください。"
+        );
         break;
       } catch (err) {
         lastErr = err;
+        if (err instanceof CameraError) {
+          throw err;
+        }
         if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
           throw new CameraError(
             "カメラのアクセス許可が拒否されました。ブラウザの設定でカメラを許可するか、「画像」ボタンから写真を読み込んでください。",
@@ -74,7 +95,20 @@ export class CameraController {
     }
 
     this.video.srcObject = this.stream;
-    await this.video.play();
+    try {
+      await withTimeout(
+        this.video.play(),
+        8000,
+        "カメラ映像の再生が開始できませんでした。「カメラを起動」ボタンをタップしてください。"
+      );
+    } catch (err) {
+      this.stop();
+      if (err instanceof CameraError) throw err;
+      throw new CameraError(
+        "カメラ映像の自動再生がブロックされました。「カメラを起動」ボタンをタップしてください。",
+        "AUTOPLAY_BLOCKED"
+      );
+    }
 
     this.isActive = true;
     this.isPaused = false;

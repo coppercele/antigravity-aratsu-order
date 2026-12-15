@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icons/icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=10" />
 </head>
 <body>
   <div class="app-shell">
@@ -68,6 +68,9 @@
             <label class="secondary-btn" for="imageFileInput" role="button" tabindex="0">
               画像から読み込む
             </label>
+            <button id="hardReloadBtn" class="secondary-btn" type="button" hidden>
+              キャッシュを削除して再読み込み
+            </button>
           </div>
         </div>
       </div>
@@ -252,6 +255,50 @@
     </section>
   </div>
 
-  <script type="module" src="js/app.js"></script>
+  <script>
+    (function () {
+      function showBootFallback(msg) {
+        var fb = document.getElementById("cameraFallback");
+        var fm = document.getElementById("fallbackMessage");
+        var hr = document.getElementById("hardReloadBtn");
+        var st = document.getElementById("statusText");
+        if (st && st.textContent === "起動中...") st.textContent = "起動エラー";
+        if (fm) fm.textContent = msg;
+        if (hr) {
+          hr.hidden = false;
+          hr.onclick = async function () {
+            try {
+              if ("serviceWorker" in navigator) {
+                var regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.map(function (r) { return r.unregister(); }));
+              }
+              if ("caches" in window) {
+                var keys = await caches.keys();
+                await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              }
+            } catch (_) {}
+            window.location.reload();
+          };
+        }
+        if (fb) fb.hidden = false;
+      }
+      window.addEventListener("error", function () {
+        if (!window.__ORDER_OCR_BOOTED__) {
+          showBootFallback("アプリの読み込み中にエラーが発生しました（古いキャッシュの可能性があります）。下のボタンで再読み込みしてください。");
+        }
+      });
+      window.addEventListener("unhandledrejection", function () {
+        if (!window.__ORDER_OCR_BOOTED__) {
+          showBootFallback("アプリの起動に失敗しました。下のボタンでキャッシュを削除して再読み込みしてください。");
+        }
+      });
+      setTimeout(function () {
+        if (!window.__ORDER_OCR_BOOTED__) {
+          showBootFallback("起動に時間がかかっています。キャッシュを削除して再読み込みしてください。");
+        }
+      }, 5000);
+    })();
+  </script>
+  <script type="module" src="js/app.js?v=10"></script>
 </body>
 </html>
