@@ -1,20 +1,256 @@
 import { DEFAULT_DEMO_ROWS } from "./config.js";
 import { sanitizePrice, sanitizeQuantity } from "./calculator.js";
 
+const TESSERACT_CDN = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+
+let tesseractScriptPromise = null;
+let tesseractWorkerPromise = null;
+
+function clusterPeaks(entries, thresh, minGap) {
+  const peaks = [];
+  let i = 0;
+  while (i < entries.length) {
+    if (entries[i].score >= thresh) {
+      let j = i;
+      let best = entries[i];
+      while (j < entries.length && (entries[j].score >= thresh * 0.6 || j - i < 3)) {
+        if (entries[j].score > best.score) best = entries[j];
+        j++;
+      }
+      if (peaks.length === 0 || best.pos - peaks[peaks.length - 1].pos >= minGap) {
+        peaks.push(best);
+      }
+      i = j;
+    } else {
+      i++;
+    }
+  }
+  return peaks;
+}
+
 /**
- * Lightweight client-side table rectangle detector using adaptive dark-pixel projections.
- * Returns [ymin, xmin, ymax, xmax] normalized to 0..1000.
+ * Pure tilt-tolerant ruled-table grid detector operating on a grayscale luma buffer.
+ * Returns normalized 0..1000 boxes for table, price candidates, quantity, subtotal, and total.
  */
-export function detectTableBoxOnCanvas(sourceCanvas) {
-  const fallback = [260, 60, 740, 940];
-  if (!sourceCanvas || !sourceCanvas.width || !sourceCanvas.height) {
-    return fallback;
+export function detectTableGridFromLuma(luma, w, h) {
+  const emptyResult = {
+    detected: false,
+    itemRowCount: 0,
+    tableBox: null,
+    priceColumnCandidates: [],
+    priceBoxes: [],
+    quantityBoxes: [],
+    subtotalBoxes: [],
+    totalBox: null,
+  };
+
+  if (!luma || w < 80 || h < 80) return emptyResult;
+
+  // 1. Local-contrast dark-on-paper masks (ignores dark desk/keyboard surroundings)
+  const hmask = new Uint8Array(w * h);
+  const vmask = new Uint8Array(w * h);
+
+  for (let y = 5; y < h - 5; y++) {
+    const row = y * w;
+    for (let x = 5; x < w - 5; x++) {
+      const v = luma[row + x];
+      const up = luma[(y - 4) * w + x];
+      const dn = luma[(y + 4) * w + x];
+      if (up > 85 && dn > 85 && up - v > 10 && dn - v > 10) {
+        hmask[row + x] = 1;
+      }
+      const lt = luma[row + x - 4];
+      const rt = luma[row + x + 4];
+      if (lt > 85 && rt > 85 && lt - v > 10 && rt - v > 10) {
+        vmask[row + x] = 1;
+      }
+    }
   }
 
-  const targetW = 320;
-  const scale = targetW / sourceCanvas.width;
-  const targetH = Math.max(60, Math.round(sourceCanvas.height * scale));
+  // 2. Tilt-tolerant horizontal line detection
+  const hBest = [];
+  for (let y = 20; y < h - 20; y++) {
+    let bestScore = 0;
+    let bestSlope = 0;
+    for (let dy = -12; dy <= 12; dy += 3) {
+      let cnt = 0;
+      for (let x = 10; x < w - 10; x += 2) {
+        const yy = Math.round(y + (dy * (x - w / 2)) / w);
+        if (yy >= 1 && yy < h - 1) {
+          const idx = yy * w + x;
+          if (hmask[idx] || hmask[idx - w] || hmask[idx + w]) cnt++;
+        }
+      }
+      if (cnt > bestScore) {
+        bestScore = cnt;
+        bestSlope = dy;
+      }
+    }
+    hBest.push({ pos: y, score: bestScore, slope: bestSlope });
+  }
 
+  const hThresh = ((w - 20) / 2) * 0.45;
+  const hPeaks = clusterPeaks(hBest, hThresh, 10).filter(
+    (p) => p.pos >= h * 0.12 && p.pos <= h * 0.90
+  );
+
+  if (hPeaks.length < 4) return emptyResult;
+
+  // 3. Trim leading/trailing bands lacking vertical border lines (strips isolated underlines like 氏名)
+  const bandVHits = [];
+  for (let k = 0; k < hPeaks.length - 1; k++) {
+    const y0 = Math.round(hPeaks[k].pos + 3);
+    const y1 = Math.round(hPeaks[k + 1].pos - 3);
+    if (y1 <= y0 + 2) {
+      bandVHits.push(0);
+      continue;
+    }
+    const bandH = y1 - y0;
+    let hits = 0;
+    for (let x = 10; x < w - 10; x++) {
+      let colDark = 0;
+      for (let y = y0; y < y1; y++) {
+        const idx = y * w + x;
+        if (vmask[idx] || vmask[idx - 1] || vmask[idx + 1]) colDark++;
+      }
+      if (colDark >= bandH * 0.55) hits++;
+    }
+    bandVHits.push(hits);
+  }
+
+  let startBand = 0;
+  while (startBand < bandVHits.length && bandVHits[startBand] < 4) startBand++;
+  let endBand = bandVHits.length;
+  while (endBand > startBand && bandVHits[endBand - 1] < 4) endBand--;
+
+  const tableH = hPeaks.slice(startBand, endBand + 1);
+  if (tableH.length < 4) return emptyResult;
+
+  // 4. Tilt-tolerant vertical line detection inside trimmed table vertical span
+  const topY = tableH[0].pos;
+  const botY = tableH[tableH.length - 1].pos;
+  const spanY = Math.max(1, botY - topY);
+  const midY = (topY + botY) / 2;
+
+  const vBest = [];
+  for (let x = 10; x < w - 10; x++) {
+    let bestScore = 0;
+    let bestSlope = 0;
+    for (let dx = -18; dx <= 18; dx += 3) {
+      let cnt = 0;
+      for (let y = topY; y <= botY; y += 2) {
+        const xx = Math.round(x + (dx * (y - midY)) / spanY);
+        if (xx >= 1 && xx < w - 1) {
+          const idx = y * w + xx;
+          if (vmask[idx] || vmask[idx - 1] || vmask[idx + 1]) cnt++;
+        }
+      }
+      if (cnt > bestScore) {
+        bestScore = cnt;
+        bestSlope = dx;
+      }
+    }
+    vBest.push({ pos: x, score: bestScore, slope: bestSlope });
+  }
+
+  const vThresh = (spanY / 2) * 0.45;
+  const vLines = clusterPeaks(vBest, vThresh, 12);
+  if (vLines.length < 4) return emptyResult;
+
+  const yAtX = (hLine, x) => hLine.pos + (hLine.slope * (x - w / 2)) / w;
+  const xAtY = (vLine, y) => vLine.pos + (vLine.slope * (y - midY)) / spanY;
+  const normY = (y) => Math.max(0, Math.min(1000, Math.round((y / h) * 1000)));
+  const normX = (x) => Math.max(0, Math.min(1000, Math.round((x / w) * 1000)));
+
+  const cellBox = (hTop, hBot, vLeft, vRight) => {
+    const yMid = (hTop.pos + hBot.pos) / 2;
+    const xLeft = xAtY(vLeft, yMid);
+    const xRight = xAtY(vRight, yMid);
+    const xMid = (xLeft + xRight) / 2;
+    const yTop = yAtX(hTop, xMid);
+    const yBot = yAtX(hBot, xMid);
+    return [normY(yTop), normX(xLeft), normY(yBot), normX(xRight)];
+  };
+
+  // Item rows exclude header (band 0) and total row (last band)
+  const itemRowCount = tableH.length - 3;
+  if (itemRowCount < 1) return emptyResult;
+
+  const numCols = vLines.length - 1;
+  const qtyColIdx = numCols - 2;
+  const subColIdx = numCols - 1;
+
+  const candidateColIndices = [1];
+  if (numCols >= 5 && qtyColIdx > 2) {
+    candidateColIndices.push(2);
+  }
+
+  const priceColumnCandidates = candidateColIndices.map((colIdx) => {
+    const boxes = [];
+    for (let r = 1; r <= itemRowCount; r++) {
+      boxes.push(cellBox(tableH[r], tableH[r + 1], vLines[colIdx], vLines[colIdx + 1]));
+    }
+    return boxes;
+  });
+
+  const quantityBoxes = [];
+  const subtotalBoxes = [];
+  for (let r = 1; r <= itemRowCount; r++) {
+    quantityBoxes.push(cellBox(tableH[r], tableH[r + 1], vLines[qtyColIdx], vLines[qtyColIdx + 1]));
+    subtotalBoxes.push(cellBox(tableH[r], tableH[r + 1], vLines[subColIdx], vLines[subColIdx + 1]));
+  }
+
+  // 5. Total row divider detection inside the bottom band
+  const totTop = tableH[tableH.length - 2];
+  const totBot = tableH[tableH.length - 1];
+  const totY0 = Math.round(totTop.pos + 3);
+  const totY1 = Math.round(totBot.pos - 3);
+  const totH = Math.max(1, totY1 - totY0);
+  const leftBoundX = Math.round(xAtY(vLines[0], totY0) + 12);
+  const rightBoundX = Math.round(xAtY(vLines[vLines.length - 1], totY0) - 12);
+
+  let totalDividerX = null;
+  let bestTotV = 0;
+  for (let x = leftBoundX; x <= rightBoundX; x++) {
+    let hits = 0;
+    for (let y = totY0; y <= totY1; y++) {
+      const idx = y * w + x;
+      if (vmask[idx] || vmask[idx - 1] || vmask[idx + 1]) hits++;
+    }
+    if (hits >= totH * 0.5 && hits > bestTotV) {
+      bestTotV = hits;
+      totalDividerX = x;
+    }
+  }
+
+  const fallbackTotLeft = vLines[Math.max(1, vLines.length - 3)];
+  const totalLeftLine =
+    totalDividerX !== null ? { pos: totalDividerX, slope: 0 } : fallbackTotLeft;
+  const totalBox = cellBox(totTop, totBot, totalLeftLine, vLines[vLines.length - 1]);
+
+  const tableBox = cellBox(tableH[0], tableH[tableH.length - 1], vLines[0], vLines[vLines.length - 1]);
+
+  return {
+    detected: true,
+    itemRowCount,
+    tableBox,
+    priceColumnCandidates,
+    priceBoxes: priceColumnCandidates[0] || [],
+    quantityBoxes,
+    subtotalBoxes,
+    totalBox,
+  };
+}
+
+/**
+ * Downscale sourceCanvas to 320px width and run grid detection.
+ */
+export function detectTableGridFromCanvas(sourceCanvas) {
+  if (!sourceCanvas || !sourceCanvas.width || !sourceCanvas.height) {
+    return detectTableGridFromLuma(null, 0, 0);
+  }
+  const targetW = 320;
+  const targetH = Math.max(80, Math.round((sourceCanvas.height * targetW) / sourceCanvas.width));
   const work = document.createElement("canvas");
   work.width = targetW;
   work.height = targetH;
@@ -23,114 +259,324 @@ export function detectTableBoxOnCanvas(sourceCanvas) {
 
   const { data } = ctx.getImageData(0, 0, targetW, targetH);
   const luma = new Uint8Array(targetW * targetH);
-  let sumLuma = 0;
   for (let i = 0, p = 0; i < luma.length; i++, p += 4) {
+    luma[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
+  }
+  return detectTableGridFromLuma(luma, targetW, targetH);
+}
+
+/**
+ * Crop a cell, wipe border-connected grid lines, detect blank cells, and upscale to black-on-white.
+ */
+function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.14 } = {}) {
+  if (!sourceCanvas || !box) return { isEmpty: true, canvas: null };
+  const [ymin, xmin, ymax, xmax] = box;
+  const rawX = (xmin / 1000) * sourceCanvas.width;
+  const rawY = (ymin / 1000) * sourceCanvas.height;
+  const rawW = ((xmax - xmin) / 1000) * sourceCanvas.width;
+  const rawH = ((ymax - ymin) / 1000) * sourceCanvas.height;
+
+  const padX = rawW * insetX;
+  const padY = rawH * insetY;
+  const sx = Math.max(0, Math.round(rawX + padX));
+  const sy = Math.max(0, Math.round(rawY + padY));
+  const sw = Math.max(4, Math.round(rawW - padX * 2));
+  const sh = Math.max(4, Math.round(rawH - padY * 2));
+
+  const crop = document.createElement("canvas");
+  crop.width = sw;
+  crop.height = sh;
+  const ctx = crop.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+
+  const imgData = ctx.getImageData(0, 0, sw, sh);
+  const { data } = imgData;
+  const len = sw * sh;
+  const luma = new Uint8Array(len);
+  const hist = new Uint32Array(256);
+
+  for (let i = 0, p = 0; i < len; i++, p += 4) {
     const v = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
     luma[i] = v;
-    sumLuma += v;
+    hist[v]++;
   }
-  const meanLuma = sumLuma / luma.length;
-  const darkThresh = Math.max(40, meanLuma * 0.72);
 
-  // Horizontal and vertical dark-pixel counts
-  const rowCounts = new Int32Array(targetH);
-  const colCounts = new Int32Array(targetW);
+  // 85th-percentile paper background luminance
+  let cum = 0;
+  let paperBg = 220;
+  const target85 = len * 0.85;
+  for (let v = 0; v < 256; v++) {
+    cum += hist[v];
+    if (cum >= target85) {
+      paperBg = v;
+      break;
+    }
+  }
 
-  for (let y = 0; y < targetH; y++) {
-    const rowOffset = y * targetW;
-    for (let x = 0; x < targetW; x++) {
-      if (luma[rowOffset + x] < darkThresh) {
-        rowCounts[y]++;
-        colCounts[x]++;
+  const diffThresh = Math.max(22, paperBg * 0.20);
+  const ink = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    if (paperBg - luma[i] > diffThresh) {
+      ink[i] = 1;
+    }
+  }
+
+  // BFS flood-fill from outer 2px border to wipe any residual ruled-line fragments
+  const queue = [];
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      if (x < 2 || x >= sw - 2 || y < 2 || y >= sh - 2) {
+        const idx = y * sw + x;
+        if (ink[idx]) {
+          ink[idx] = 0;
+          queue.push(idx);
+        }
+      }
+    }
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const idx = queue[head++];
+    const x = idx % sw;
+    const y = (idx - x) / sw;
+    const neighbors = [
+      x > 0 ? idx - 1 : -1,
+      x < sw - 1 ? idx + 1 : -1,
+      y > 0 ? idx - sw : -1,
+      y < sh - 1 ? idx + sw : -1,
+    ];
+    for (const n of neighbors) {
+      if (n >= 0 && ink[n]) {
+        ink[n] = 0;
+        queue.push(n);
       }
     }
   }
 
-  // Find candidate horizontal ruled lines (at least 35% of width)
-  const minRowPixels = targetW * 0.35;
-  const lineYs = [];
-  for (let y = Math.floor(targetH * 0.08); y < Math.floor(targetH * 0.92); y++) {
-    if (rowCounts[y] >= minRowPixels) {
-      lineYs.push(y);
+  // Compute tight ink bounding box
+  let inkCount = 0;
+  let minIx = sw, minIy = sh, maxIx = -1, maxIy = -1;
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      if (ink[y * sw + x]) {
+        inkCount++;
+        if (x < minIx) minIx = x;
+        if (x > maxIx) maxIx = x;
+        if (y < minIy) minIy = y;
+        if (y > maxIy) maxIy = y;
+      }
     }
   }
 
-  // Find candidate vertical ruled lines (at least 25% of height)
-  const minColPixels = targetH * 0.25;
-  const lineXs = [];
-  for (let x = Math.floor(targetW * 0.03); x < Math.floor(targetW * 0.97); x++) {
-    if (colCounts[x] >= minColPixels) {
-      lineXs.push(x);
+  const inkH = maxIy - minIy + 1;
+  const inkW = maxIx - minIx + 1;
+  if (inkCount < Math.max(8, len * 0.005) || inkH < sh * 0.20 || inkW < 2) {
+    return { isEmpty: true, canvas: null };
+  }
+
+  // Render tight ink region as crisp black-on-white onto upscaled padded canvas
+  const bw = document.createElement("canvas");
+  bw.width = inkW;
+  bw.height = inkH;
+  const bwCtx = bw.getContext("2d");
+  const outImg = bwCtx.createImageData(inkW, inkH);
+  for (let y = 0; y < inkH; y++) {
+    for (let x = 0; x < inkW; x++) {
+      const val = ink[(minIy + y) * sw + (minIx + x)] ? 0 : 255;
+      const p = (y * inkW + x) * 4;
+      outImg.data[p] = val;
+      outImg.data[p + 1] = val;
+      outImg.data[p + 2] = val;
+      outImg.data[p + 3] = 255;
     }
   }
+  bwCtx.putImageData(outImg, 0, 0);
 
-  if (lineYs.length < 2 || lineXs.length < 2) {
-    return fallback;
+  const targetInkH = 64;
+  const scale = Math.max(1, targetInkH / inkH);
+  const pad = 20;
+  const out = document.createElement("canvas");
+  out.width = Math.round(inkW * scale + pad * 2);
+  out.height = Math.round(inkH * scale + pad * 2);
+  const outCtx = out.getContext("2d");
+  outCtx.fillStyle = "#ffffff";
+  outCtx.fillRect(0, 0, out.width, out.height);
+  outCtx.imageSmoothingEnabled = false;
+  outCtx.drawImage(bw, pad, pad, Math.round(inkW * scale), Math.round(inkH * scale));
+
+  return { isEmpty: false, canvas: out };
+}
+
+function loadTesseractScript() {
+  if (typeof window !== "undefined" && window.Tesseract) {
+    return Promise.resolve(window.Tesseract);
   }
+  if (tesseractScriptPromise) return tesseractScriptPromise;
 
-  const ymin = Math.round((lineYs[0] / targetH) * 1000);
-  const ymax = Math.round((lineYs[lineYs.length - 1] / targetH) * 1000);
-  const xmin = Math.round((lineXs[0] / targetW) * 1000);
-  const xmax = Math.round((lineXs[lineXs.length - 1] / targetW) * 1000);
+  tesseractScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = TESSERACT_CDN;
+    script.async = true;
+    script.onload = () => {
+      if (window.Tesseract) resolve(window.Tesseract);
+      else reject(new Error("Tesseract.js failed to initialize."));
+    };
+    script.onerror = () => {
+      tesseractScriptPromise = null;
+      reject(new Error("Tesseract.js script failed to load."));
+    };
+    document.head.appendChild(script);
+  });
+  return tesseractScriptPromise;
+}
 
-  if (ymax - ymin < 140 || xmax - xmin < 250) {
-    return fallback;
-  }
+async function getTesseractWorker(onProgress) {
+  if (tesseractWorkerPromise) return tesseractWorkerPromise;
 
-  return [ymin, xmin, ymax, xmax];
+  tesseractWorkerPromise = (async () => {
+    if (onProgress) onProgress("OCRエンジン読込中...");
+    const Tesseract = await loadTesseractScript();
+    const worker = await Tesseract.createWorker("eng", 1, {
+      logger: (m) => {
+        if (onProgress && m.status === "loading language traineddata") {
+          const pct = Math.round((m.progress || 0) * 100);
+          onProgress(`OCR辞書読込中 ${pct}%`);
+        }
+      },
+    });
+    return worker;
+  })().catch((err) => {
+    tesseractWorkerPromise = null;
+    throw err;
+  });
+
+  return tesseractWorkerPromise;
+}
+
+async function recognizeDigits(worker, canvas, { psm = "7", whitelist = "0123456789" } = {}) {
+  await worker.setParameters({
+    tessedit_pageseg_mode: psm,
+    tessedit_char_whitelist: whitelist,
+  });
+  const { data } = await worker.recognize(canvas);
+  return (data?.text || "").trim();
 }
 
 /**
- * Local Demo / Manual-correction OCR fallback.
- * Aligns editable rows to the detected table box so the user can test and adjust quantities immediately.
+ * Browser-side Local OCR: detects table grid, reads printed prices & handwritten quantities.
  */
-export function scanLocalDemo({ canvas, previousRows }) {
-  const tableBox = detectTableBoxOnCanvas(canvas);
-  const [tymin, txmin, tymax, txmax] = tableBox;
-
-  const baseRows =
-    Array.isArray(previousRows) && previousRows.length > 0
-      ? previousRows
-      : DEFAULT_DEMO_ROWS;
-
-  const tableW = txmax - txmin;
-  const tableH = tymax - tymin;
-
-  // Header (~9%) + N item rows + Total row (~11%)
-  const headerH = tableH * 0.09;
-  const totalH = tableH * 0.11;
-  const bodyH = Math.max(40, tableH - headerH - totalH);
-  const rowCount = Math.max(1, baseRows.length);
-  const rowH = bodyH / rowCount;
-
-  const qtyXmin = Math.round(txmin + tableW * 0.60);
-  const qtyXmax = Math.round(txmin + tableW * 0.71);
-  const subXmin = Math.round(txmin + tableW * 0.72);
-  const subXmax = Math.round(txmax - 4);
-
-  const rows = baseRows.map((row, idx) => {
-    const rYmin = Math.round(tymin + headerH + idx * rowH + 2);
-    const rYmax = Math.round(tymin + headerH + (idx + 1) * rowH - 2);
+export async function scanLocalOcr({ canvas, previousRows, onProgress } = {}) {
+  const grid = detectTableGridFromCanvas(canvas);
+  if (!grid.detected) {
     return {
-      label: row.label || `品目 ${idx + 1}`,
-      unitPrice: sanitizePrice(row.unitPrice),
-      quantity: sanitizeQuantity(row.quantity),
-      quantityBox: [rYmin, qtyXmin, rYmax, qtyXmax],
-      subtotalBox: [rYmin, subXmin, rYmax, subXmax],
+      engine: "local",
+      tableDetected: false,
+      title: "",
+      tableBox: null,
+      rows: [],
+      totalBox: null,
     };
-  });
+  }
 
-  const totalYmin = Math.round(tymax - totalH + 2);
-  const totalYmax = Math.round(tymax - 2);
-  const totalXmin = Math.round(txmin + tableW * 0.61);
-  const totalBox = [totalYmin, totalXmin, totalYmax, subXmax];
+  const rowCount = grid.itemRowCount;
+  const getLabel = (idx) =>
+    previousRows && previousRows.length === rowCount && previousRows[idx]?.label
+      ? previousRows[idx].label
+      : `品目 ${idx + 1}`;
+
+  let worker;
+  try {
+    worker = await getTesseractWorker(onProgress);
+  } catch {
+    // Graceful offline fallback: keep detected table geometry with editable rows
+    const fallbackRows = Array.from({ length: rowCount }, (_, idx) => {
+      const prev = previousRows?.[idx] || DEFAULT_DEMO_ROWS[idx];
+      return {
+        label: getLabel(idx),
+        unitPrice: sanitizePrice(prev?.unitPrice),
+        quantity: sanitizeQuantity(prev?.quantity),
+        quantityBox: grid.quantityBoxes[idx],
+        subtotalBox: grid.subtotalBoxes[idx],
+      };
+    });
+    return {
+      engine: "local",
+      tableDetected: true,
+      ocrFallbackNote: true,
+      title: "ローカル表検出（オフライン）",
+      tableBox: grid.tableBox,
+      rows: fallbackRows,
+      totalBox: grid.totalBox,
+    };
+  }
+
+  // Read unit prices (try col[1] first; if <50% look like prices >= 50 and col[2] exists, try col[2])
+  let chosenPriceCol = grid.priceColumnCandidates[0] || [];
+  let unitPrices = [];
+
+  for (let cIdx = 0; cIdx < grid.priceColumnCandidates.length; cIdx++) {
+    const colBoxes = grid.priceColumnCandidates[cIdx];
+    const parsed = [];
+    for (let r = 0; r < rowCount; r++) {
+      if (onProgress) onProgress(`単価読取中 ${r + 1}/${rowCount}`);
+      const prep = prepareCellForOcr(canvas, colBoxes[r], { insetX: 0.1, insetY: 0.14 });
+      if (prep.isEmpty) {
+        parsed.push(0);
+      } else {
+        const text = await recognizeDigits(worker, prep.canvas, {
+          psm: "7",
+          whitelist: "0123456789,",
+        });
+        parsed.push(sanitizePrice(text));
+      }
+    }
+    const validCount = parsed.filter((p) => p >= 50).length;
+    unitPrices = parsed;
+    chosenPriceCol = colBoxes;
+    if (validCount >= Math.ceil(rowCount * 0.5)) break;
+  }
+
+  // Read quantities (blank check + PSM 8 / PSM 10 fallback)
+  const quantities = [];
+  for (let r = 0; r < rowCount; r++) {
+    if (onProgress) onProgress(`数量読取中 ${r + 1}/${rowCount}`);
+    const prep = prepareCellForOcr(canvas, grid.quantityBoxes[r], { insetX: 0.12, insetY: 0.14 });
+    if (prep.isEmpty) {
+      quantities.push(0);
+      continue;
+    }
+    let text = await recognizeDigits(worker, prep.canvas, {
+      psm: "8",
+      whitelist: "0123456789",
+    });
+    if (!text) {
+      text = await recognizeDigits(worker, prep.canvas, {
+        psm: "10",
+        whitelist: "0123456789",
+      });
+    }
+    let qty = sanitizeQuantity(text);
+    if (qty > 99) {
+      qty = sanitizeQuantity(text.slice(0, 1));
+    }
+    quantities.push(qty);
+  }
+
+  const rows = Array.from({ length: rowCount }, (_, idx) => ({
+    label: getLabel(idx),
+    unitPrice: unitPrices[idx] ?? 0,
+    quantity: quantities[idx] ?? 0,
+    quantityBox: grid.quantityBoxes[idx],
+    subtotalBox: grid.subtotalBoxes[idx],
+    priceBox: chosenPriceCol[idx] || null,
+  }));
 
   return {
     engine: "local",
     tableDetected: true,
-    title: "デモ・手動モード",
-    tableBox,
+    title: "ローカルOCR 読み取り結果",
+    tableBox: grid.tableBox,
     rows,
-    totalBox,
+    totalBox: grid.totalBox,
   };
 }

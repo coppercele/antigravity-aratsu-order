@@ -1,4 +1,4 @@
-const CACHE_NAME = "order-ocr-pwa-v1";
+const CACHE_NAME = "order-ocr-pwa-v3";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -14,6 +14,7 @@ const APP_SHELL_ASSETS = [
   "./js/ocr-gemini.js",
   "./js/ocr-local.js",
   "./js/overlay.js",
+  "./js/qrcode.js",
   "./js/app.js",
 ];
 

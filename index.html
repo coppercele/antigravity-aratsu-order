@@ -30,6 +30,9 @@
           画像
         </label>
         <input id="imageFileInput" type="file" accept="image/*" hidden />
+        <button id="qrBtn" class="hud-btn" type="button" aria-label="QRコードを表示">
+          QR
+        </button>
         <button id="settingsBtn" class="hud-btn icon-only" type="button" aria-label="設定">
           ⚙
         </button>
@@ -165,7 +168,7 @@
             <button id="toggleApiKeyBtn" class="secondary-btn small" type="button">表示</button>
           </div>
           <p class="field-hint">
-            未設定の場合は「デモ・手動モード」で動作します。Google AI Studio で無料枠付きのキーを取得できます。
+            未設定の場合は「ローカルOCRモード」（APIキー不要・ブラウザ内読取）で動作します。Google AI Studio で無料枠付きのキーを取得できます。
           </p>
         </div>
 
@@ -178,7 +181,7 @@
           <label for="modeSelect">動作モード</label>
           <select id="modeSelect" class="text-input">
             <option value="auto">自動（APIキーがあれば Gemini OCR）</option>
-            <option value="local">デモ・手動モード（API通信なし）</option>
+            <option value="local">ローカルOCRモード（APIキー不要・ブラウザ内読取）</option>
           </select>
         </div>
 
@@ -202,6 +205,36 @@
       <div class="modal-footer split">
         <button id="testApiBtn" class="secondary-btn" type="button">接続テスト</button>
         <button id="saveSettingsBtn" class="primary-btn" type="button">保存</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- QR Share Modal -->
+  <div id="qrModalBackdrop" class="modal-backdrop" hidden>
+    <section class="modal-card" role="dialog" aria-modal="true" aria-label="共有用QRコード">
+      <div class="modal-header">
+        <h3>共有用 QR コード</h3>
+        <button id="closeQrModalBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body qr-modal-body">
+        <div class="qr-box">
+          <canvas id="qrCanvas"></canvas>
+        </div>
+        <p id="qrErrorMsg" class="qr-error" hidden></p>
+        <div class="field-group">
+          <label for="qrUrlInput">QRコードにするURL</label>
+          <div class="input-with-btn">
+            <input id="qrUrlInput" class="text-input" type="url" autocomplete="off" spellcheck="false" />
+            <button id="resetQrUrlBtn" class="secondary-btn small" type="button">現在URL</button>
+          </div>
+          <p class="field-hint">
+            スマホのカメラで読み取るとこのページを開けます（GitHub Pages 等の HTTPS URL でご利用ください）。
+          </p>
+        </div>
+      </div>
+      <div class="modal-footer split">
+        <button id="copyQrUrlBtn" class="secondary-btn" type="button">URLをコピー</button>
+        <button id="doneQrModalBtn" class="primary-btn" type="button">閉じる</button>
       </div>
     </section>
   </div>

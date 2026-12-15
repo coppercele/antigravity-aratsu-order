@@ -800,3 +800,39 @@ label[role="button"] {
   border: 1px solid rgba(239, 68, 68, 0.5);
   color: #fca5a5;
 }
+
+/* QR Share Modal */
+.qr-modal-body {
+  align-items: center;
+}
+
+.qr-modal-body .field-group {
+  width: 100%;
+}
+
+.qr-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+#qrCanvas {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.qr-error {
+  margin: 0;
+  font-size: 12px;
+  color: #fca5a5;
+  text-align: center;
+}
+

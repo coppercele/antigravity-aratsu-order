@@ -9,8 +9,9 @@ import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "
 import { MotionDetector } from "./motion.js";
 import { CameraController } from "./camera.js";
 import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js";
-import { scanLocalDemo } from "./ocr-local.js";
+import { scanLocalOcr } from "./ocr-local.js";
 import { OverlayRenderer } from "./overlay.js";
+import { renderQrToCanvas } from "./qrcode.js";
 
 const el = {
   statusPillBtn: document.getElementById("statusPillBtn"),
@@ -18,6 +19,7 @@ const el = {
   statusText: document.getElementById("statusText"),
   autoScanBtn: document.getElementById("autoScanBtn"),
   imageFileInput: document.getElementById("imageFileInput"),
+  qrBtn: document.getElementById("qrBtn"),
   settingsBtn: document.getElementById("settingsBtn"),
 
   cameraStage: document.getElementById("cameraStage"),
@@ -71,6 +73,15 @@ const el = {
   testResultMsg: document.getElementById("testResultMsg"),
   testApiBtn: document.getElementById("testApiBtn"),
   saveSettingsBtn: document.getElementById("saveSettingsBtn"),
+
+  qrModalBackdrop: document.getElementById("qrModalBackdrop"),
+  closeQrModalBtn: document.getElementById("closeQrModalBtn"),
+  doneQrModalBtn: document.getElementById("doneQrModalBtn"),
+  qrCanvas: document.getElementById("qrCanvas"),
+  qrErrorMsg: document.getElementById("qrErrorMsg"),
+  qrUrlInput: document.getElementById("qrUrlInput"),
+  resetQrUrlBtn: document.getElementById("resetQrUrlBtn"),
+  copyQrUrlBtn: document.getElementById("copyQrUrlBtn"),
 };
 
 const state = {
@@ -148,7 +159,7 @@ function updateHudStatus() {
 
   if (state.isScanning) {
     el.statusDot.classList.add("is-scanning");
-    el.statusText.textContent = engine === "gemini" ? "Gemini 読取中..." : "表を検出中...";
+    el.statusText.textContent = engine === "gemini" ? "Gemini 読取中..." : "ローカルOCR読取中...";
   } else if (camera.isPaused) {
     el.statusDot.classList.add("is-paused");
     el.statusText.textContent = camera.isStaticImage ? "画像表示中" : "一時停止中";
@@ -156,7 +167,7 @@ function updateHudStatus() {
     el.statusText.textContent = "Gemini OCR";
   } else {
     el.statusDot.classList.add("is-local");
-    el.statusText.textContent = "デモ・手動";
+    el.statusText.textContent = "ローカルOCR";
   }
 
   el.autoScanBtn.classList.toggle("is-on", state.settings.autoScan);
@@ -202,9 +213,12 @@ async function performScan({ force = false } = {}) {
         signal: state.abortController.signal,
       });
     } else {
-      result = scanLocalDemo({
+      result = await scanLocalOcr({
         canvas: frame.canvas,
-        previousRows: state.rows.length > 0 ? state.rows : DEFAULT_DEMO_ROWS,
+        previousRows: state.rows,
+        onProgress: (msg) => {
+          el.statusText.textContent = msg;
+        },
       });
     }
 
@@ -217,7 +231,10 @@ async function performScan({ force = false } = {}) {
       motion.markScanned();
       recalculateAndRender();
       el.drawerSubtitle.textContent =
-        state.title || (engine === "gemini" ? "Gemini OCR 読み取り結果" : "デモ・手動モード（タップで編集）");
+        state.title || (engine === "gemini" ? "Gemini OCR 読み取り結果" : "ローカルOCR 読み取り結果（タップで修正可）");
+      if (result.ocrFallbackNote) {
+        showToast("オフラインのため表枠のみ検出しました。セルをタップして数量を入力できます。", 3800);
+      }
     } else if (force) {
       showToast("注文表が見つかりませんでした。表全体が画面に収まるよう調整してください。");
     }
@@ -457,6 +474,37 @@ function closeSettingsModal() {
   el.settingsBackdrop.hidden = true;
 }
 
+/* QR Share Modal */
+function getCurrentShareUrl() {
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
+function renderQrFromInput() {
+  const url = el.qrUrlInput.value.trim();
+  if (!url) {
+    el.qrErrorMsg.textContent = "URLを入力してください。";
+    el.qrErrorMsg.hidden = false;
+    return;
+  }
+  try {
+    renderQrToCanvas(el.qrCanvas, url, { scale: 6, margin: 4 });
+    el.qrErrorMsg.hidden = true;
+  } catch (err) {
+    el.qrErrorMsg.textContent = err?.message || "QRコードを生成できませんでした。";
+    el.qrErrorMsg.hidden = false;
+  }
+}
+
+function openQrModal() {
+  el.qrUrlInput.value = getCurrentShareUrl();
+  renderQrFromInput();
+  el.qrModalBackdrop.hidden = false;
+}
+
+function closeQrModal() {
+  el.qrModalBackdrop.hidden = true;
+}
+
 /* Auto-scan monitoring loop */
 function startAutoScanLoop() {
   setInterval(() => {
@@ -496,6 +544,7 @@ function startAutoScanLoop() {
 
 function bindEvents() {
   el.statusPillBtn.addEventListener("click", openSettingsModal);
+  el.qrBtn.addEventListener("click", openQrModal);
   el.settingsBtn.addEventListener("click", openSettingsModal);
 
   el.autoScanBtn.addEventListener("click", () => {
@@ -597,6 +646,28 @@ function bindEvents() {
     renderOverlay();
     closeSettingsModal();
     showToast("設定を保存しました。");
+  });
+
+  el.closeQrModalBtn.addEventListener("click", closeQrModal);
+  el.doneQrModalBtn.addEventListener("click", closeQrModal);
+  el.qrModalBackdrop.addEventListener("click", (e) => {
+    if (e.target === el.qrModalBackdrop) closeQrModal();
+  });
+  el.qrUrlInput.addEventListener("input", renderQrFromInput);
+  el.resetQrUrlBtn.addEventListener("click", () => {
+    el.qrUrlInput.value = getCurrentShareUrl();
+    renderQrFromInput();
+  });
+  el.copyQrUrlBtn.addEventListener("click", async () => {
+    const text = el.qrUrlInput.value.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      el.qrUrlInput.select();
+      document.execCommand("copy");
+    }
+    showToast("URLをコピーしました。");
   });
 
   if (typeof ResizeObserver === "function") {
