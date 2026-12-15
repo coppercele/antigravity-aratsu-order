@@ -5,15 +5,15 @@ import {
   getEffectiveEngine,
   loadSettings,
   saveSettings,
-} from "./config.js?v=14";
-import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=14";
-import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=14";
-import { MotionDetector } from "./motion.js?v=14";
-import { CameraController } from "./camera.js?v=14";
-import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=14";
-import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=14";
-import { OverlayRenderer } from "./overlay.js?v=14";
-import { renderQrToCanvas } from "./qrcode.js?v=14";
+} from "./config.js?v=15";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=15";
+import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=15";
+import { MotionDetector } from "./motion.js?v=15";
+import { CameraController } from "./camera.js?v=15";
+import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=15";
+import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=15";
+import { OverlayRenderer } from "./overlay.js?v=15";
+import { renderQrToCanvas } from "./qrcode.js?v=15";
 
 const el = {
   statusPillBtn: document.getElementById("statusPillBtn"),
@@ -151,6 +151,7 @@ function renderOverlay() {
   const { width: sourceW, height: sourceH } = camera.getSourceDimensions();
 
   const transform = computeDisplayTransform(stageRect.width, stageRect.height, sourceW, sourceH);
+  el.cameraStage?.classList.toggle("fit-cover", transform.mode === "cover");
   const guide = computeGuideRect(transform, 0.1);
   if (el.scanGuideBox) {
     if (guide) {

@@ -1,5 +1,5 @@
-import { DEFAULT_DEMO_ROWS } from "./config.js?v=14";
-import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=14";
+import { DEFAULT_DEMO_ROWS } from "./config.js?v=15";
+import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=15";
 
 const TESSERACT_CDN = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
 const FAST_LANG_PATH = "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_fast";

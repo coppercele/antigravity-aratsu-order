@@ -186,6 +186,11 @@ label[role="button"] {
   pointer-events: none;
 }
 
+.camera-stage.fit-cover #cameraVideo,
+.camera-stage.fit-cover #freezeCanvas {
+  object-fit: cover;
+}
+
 .scan-guide-box {
   position: absolute;
   z-index: 8;

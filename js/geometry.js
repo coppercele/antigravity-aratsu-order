@@ -1,5 +1,6 @@
 /**
- * Compute exact object-fit: contain display rectangle inside the stage container.
+ * Compute display rectangle inside the stage container.
+ * On portrait screens, tall portrait feeds crop top/bottom (cover) so there are zero left/right margins.
  */
 export function computeDisplayTransform(stageW, stageH, sourceW, sourceH) {
   if (
@@ -12,7 +13,7 @@ export function computeDisplayTransform(stageW, stageH, sourceW, sourceH) {
     sourceW <= 0 ||
     sourceH <= 0
   ) {
-    return { drawX: 0, drawY: 0, drawW: 0, drawH: 0 };
+    return { drawX: 0, drawY: 0, drawW: 0, drawH: 0, mode: "contain", stageW: 0, stageH: 0 };
   }
 
   const stageRatio = stageW / stageH;
@@ -22,8 +23,15 @@ export function computeDisplayTransform(stageW, stageH, sourceW, sourceH) {
   let drawH = stageH;
   let drawX = 0;
   let drawY = 0;
+  let mode = "contain";
 
-  if (sourceRatio > stageRatio) {
+  if (stageW <= stageH && sourceRatio < stageRatio) {
+    // Portrait screen with taller/narrower camera feed: fill width and crop top/bottom
+    mode = "cover";
+    drawW = stageW;
+    drawH = stageW / sourceRatio;
+    drawY = (stageH - drawH) / 2;
+  } else if (sourceRatio > stageRatio) {
     drawW = stageW;
     drawH = stageW / sourceRatio;
     drawY = (stageH - drawH) / 2;
@@ -33,7 +41,7 @@ export function computeDisplayTransform(stageW, stageH, sourceW, sourceH) {
     drawX = (stageW - drawW) / 2;
   }
 
-  return { drawX, drawY, drawW, drawH };
+  return { drawX, drawY, drawW, drawH, mode, stageW, stageH };
 }
 
 /**
@@ -101,10 +109,20 @@ export function computeGuideRect(transform, insetRatio = 0.1) {
   if (!transform || transform.drawW <= 0 || transform.drawH <= 0) {
     return null;
   }
+  const sW = transform.stageW > 0 ? transform.stageW : transform.drawX + transform.drawW;
+  const sH = transform.stageH > 0 ? transform.stageH : transform.drawY + transform.drawH;
+  const visLeft = Math.max(0, transform.drawX);
+  const visTop = Math.max(0, transform.drawY);
+  const visRight = Math.min(sW, transform.drawX + transform.drawW);
+  const visBottom = Math.min(sH, transform.drawY + transform.drawH);
+  const visW = Math.max(0, visRight - visLeft);
+  const visH = Math.max(0, visBottom - visTop);
+  if (visW <= 0 || visH <= 0) return null;
+
   return {
-    left: transform.drawX + transform.drawW * insetRatio,
-    top: transform.drawY + transform.drawH * insetRatio,
-    width: transform.drawW * (1 - insetRatio * 2),
-    height: transform.drawH * (1 - insetRatio * 2),
+    left: visLeft + visW * insetRatio,
+    top: visTop + visH * insetRatio,
+    width: visW * (1 - insetRatio * 2),
+    height: visH * (1 - insetRatio * 2),
   };
 }
