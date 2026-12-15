@@ -266,10 +266,171 @@ export function detectTableGridFromCanvas(sourceCanvas) {
 }
 
 /**
- * Crop a cell, wipe border-connected grid lines, detect blank cells, and upscale to black-on-white.
+ * Pure cell image analyzer: adaptive pencil-friendly thresholding, ruled-line band stripping,
+ * speckle removal, empty-cell rejection, and geometric stick-'1' detection.
  */
-function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.14 } = {}) {
-  if (!sourceCanvas || !box) return { isEmpty: true, canvas: null };
+export function analyzeCellLuma(luma, sw, sh, { isQuantity = false } = {}) {
+  const empty = { isEmpty: true, isStickOne: false };
+  if (!luma || sw < 4 || sh < 4) return empty;
+
+  const len = sw * sh;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < len; i++) {
+    hist[luma[i]]++;
+  }
+
+  // 85th-percentile paper background luminance
+  let cum = 0;
+  let paperBg = 220;
+  const target85 = len * 0.85;
+  for (let v = 0; v < 256; v++) {
+    cum += hist[v];
+    if (cum >= target85) {
+      paperBg = v;
+      break;
+    }
+  }
+
+  // Minimum luminance inside inner region (excluding 1px rim)
+  let minInner = paperBg;
+  for (let y = 1; y < sh - 1; y++) {
+    for (let x = 1; x < sw - 1; x++) {
+      const v = luma[y * sw + x];
+      if (v < minInner) minInner = v;
+    }
+  }
+  const maxDiff = paperBg - minInner;
+  if (maxDiff < (isQuantity ? 18 : 20)) {
+    return empty;
+  }
+
+  const diffThresh = isQuantity
+    ? Math.max(15, Math.min(paperBg * 0.14, maxDiff * 0.42))
+    : Math.max(18, Math.min(paperBg * 0.18, maxDiff * 0.45));
+
+  const ink = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    if (paperBg - luma[i] > diffThresh) {
+      ink[i] = 1;
+    }
+  }
+
+  // Strip ONLY ruled-line bands at outer 3px edges (>=45% dark density across full span)
+  const edgeRows = [];
+  for (let y = 0; y < Math.min(3, sh); y++) edgeRows.push(y);
+  for (let y = Math.max(3, sh - 3); y < sh; y++) edgeRows.push(y);
+  for (const y of edgeRows) {
+    let rowSum = 0;
+    for (let x = 0; x < sw; x++) rowSum += ink[y * sw + x];
+    if (rowSum >= sw * 0.45) {
+      for (let x = 0; x < sw; x++) ink[y * sw + x] = 0;
+    }
+  }
+
+  const edgeCols = [];
+  for (let x = 0; x < Math.min(3, sw); x++) edgeCols.push(x);
+  for (let x = Math.max(3, sw - 3); x < sw; x++) edgeCols.push(x);
+  for (const x of edgeCols) {
+    let colSum = 0;
+    for (let y = 0; y < sh; y++) colSum += ink[y * sw + x];
+    if (colSum >= sh * 0.45) {
+      for (let y = 0; y < sh; y++) ink[y * sw + x] = 0;
+    }
+  }
+
+  // Remove isolated 1px speckles (0 dark 8-neighbors)
+  const cleaned = new Uint8Array(ink);
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const idx = y * sw + x;
+      if (!ink[idx]) continue;
+      let nb = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const ny = y + dy;
+          const nx = x + dx;
+          if (ny >= 0 && ny < sh && nx >= 0 && nx < sw && ink[ny * sw + nx]) {
+            nb++;
+          }
+        }
+      }
+      if (nb === 0) cleaned[idx] = 0;
+    }
+  }
+
+  // Compute tight ink bounding box & row statistics
+  let inkCount = 0;
+  let minIx = sw;
+  let minIy = sh;
+  let maxIx = -1;
+  let maxIy = -1;
+  let rowsWithInk = 0;
+  let maxRowInkWidth = 0;
+
+  for (let y = 0; y < sh; y++) {
+    let rowMinX = sw;
+    let rowMaxX = -1;
+    for (let x = 0; x < sw; x++) {
+      if (cleaned[y * sw + x]) {
+        inkCount++;
+        if (x < minIx) minIx = x;
+        if (x > maxIx) maxIx = x;
+        if (y < minIy) minIy = y;
+        if (y > maxIy) maxIy = y;
+        if (x < rowMinX) rowMinX = x;
+        if (x > rowMaxX) rowMaxX = x;
+      }
+    }
+    if (rowMaxX >= rowMinX) {
+      rowsWithInk++;
+      const rw = rowMaxX - rowMinX + 1;
+      if (rw > maxRowInkWidth) maxRowInkWidth = rw;
+    }
+  }
+
+  const inkH = maxIy - minIy + 1;
+  const inkW = maxIx - minIx + 1;
+  if (inkCount < Math.max(5, Math.round(len * 0.004)) || inkH < sh * 0.28 || inkW < 1) {
+    return empty;
+  }
+
+  const aspectRatio = inkH / Math.max(1, inkW);
+  const rowCoverage = rowsWithInk / Math.max(1, inkH);
+  const centerXRatio = (minIx + maxIx) / 2 / sw;
+
+  const isStickOne =
+    isQuantity &&
+    inkH >= sh * 0.35 &&
+    aspectRatio >= 2.3 &&
+    rowCoverage >= 0.72 &&
+    maxRowInkWidth <= Math.max(4, inkH * 0.40) &&
+    centerXRatio >= 0.15 &&
+    centerXRatio <= 0.85;
+
+  return {
+    isEmpty: false,
+    ink: cleaned,
+    sw,
+    sh,
+    minIx,
+    minIy,
+    inkW,
+    inkH,
+    inkCount,
+    aspectRatio,
+    rowCoverage,
+    maxRowInkWidth,
+    centerXRatio,
+    isStickOne,
+  };
+}
+
+/**
+ * Crop a cell, strip ruled borders, detect blank cells, and upscale to black-on-white.
+ */
+function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.12, isQuantity = false } = {}) {
+  if (!sourceCanvas || !box) return { isEmpty: true, canvas: null, analysis: null };
   const [ymin, xmin, ymax, xmax] = box;
   const rawX = (xmin / 1000) * sourceCanvas.width;
   const rawY = (ymin / 1000) * sourceCanvas.height;
@@ -289,89 +450,34 @@ function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.14 } =
   const ctx = crop.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
 
-  const imgData = ctx.getImageData(0, 0, sw, sh);
-  const { data } = imgData;
+  const { data } = ctx.getImageData(0, 0, sw, sh);
   const len = sw * sh;
   const luma = new Uint8Array(len);
-  const hist = new Uint32Array(256);
-
   for (let i = 0, p = 0; i < len; i++, p += 4) {
-    const v = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
-    luma[i] = v;
-    hist[v]++;
+    luma[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
   }
 
-  // 85th-percentile paper background luminance
-  let cum = 0;
-  let paperBg = 220;
-  const target85 = len * 0.85;
-  for (let v = 0; v < 256; v++) {
-    cum += hist[v];
-    if (cum >= target85) {
-      paperBg = v;
-      break;
-    }
+  const analysis = analyzeCellLuma(luma, sw, sh, { isQuantity });
+  if (analysis.isEmpty) {
+    return { isEmpty: true, canvas: null, analysis };
   }
 
-  const diffThresh = Math.max(22, paperBg * 0.20);
-  const ink = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    if (paperBg - luma[i] > diffThresh) {
-      ink[i] = 1;
-    }
-  }
+  let { ink, minIx, minIy, inkW, inkH, inkCount } = analysis;
 
-  // BFS flood-fill from outer 2px border to wipe any residual ruled-line fragments
-  const queue = [];
-  for (let y = 0; y < sh; y++) {
-    for (let x = 0; x < sw; x++) {
-      if (x < 2 || x >= sw - 2 || y < 2 || y >= sh - 2) {
-        const idx = y * sw + x;
-        if (ink[idx]) {
-          ink[idx] = 0;
-          queue.push(idx);
-        }
+  // Gently thicken very thin strokes in small quantity crops before upscaling
+  const density = inkCount / Math.max(1, inkW * inkH);
+  if (isQuantity && (inkW <= 4 || density < 0.22) && (sw <= 48 || inkW <= 4)) {
+    const dilated = new Uint8Array(ink);
+    for (let y = minIy; y < minIy + inkH; y++) {
+      for (let x = minIx; x < minIx + inkW; x++) {
+        if (!ink[y * sw + x]) continue;
+        if (x > 0) dilated[y * sw + x - 1] = 1;
+        if (x < sw - 1) dilated[y * sw + x + 1] = 1;
+        if (y > 0) dilated[(y - 1) * sw + x] = 1;
+        if (y < sh - 1) dilated[(y + 1) * sw + x] = 1;
       }
     }
-  }
-  let head = 0;
-  while (head < queue.length) {
-    const idx = queue[head++];
-    const x = idx % sw;
-    const y = (idx - x) / sw;
-    const neighbors = [
-      x > 0 ? idx - 1 : -1,
-      x < sw - 1 ? idx + 1 : -1,
-      y > 0 ? idx - sw : -1,
-      y < sh - 1 ? idx + sw : -1,
-    ];
-    for (const n of neighbors) {
-      if (n >= 0 && ink[n]) {
-        ink[n] = 0;
-        queue.push(n);
-      }
-    }
-  }
-
-  // Compute tight ink bounding box
-  let inkCount = 0;
-  let minIx = sw, minIy = sh, maxIx = -1, maxIy = -1;
-  for (let y = 0; y < sh; y++) {
-    for (let x = 0; x < sw; x++) {
-      if (ink[y * sw + x]) {
-        inkCount++;
-        if (x < minIx) minIx = x;
-        if (x > maxIx) maxIx = x;
-        if (y < minIy) minIy = y;
-        if (y > maxIy) maxIy = y;
-      }
-    }
-  }
-
-  const inkH = maxIy - minIy + 1;
-  const inkW = maxIx - minIx + 1;
-  if (inkCount < Math.max(8, len * 0.005) || inkH < sh * 0.20 || inkW < 2) {
-    return { isEmpty: true, canvas: null };
+    ink = dilated;
   }
 
   // Render tight ink region as crisp black-on-white onto upscaled padded canvas
@@ -392,9 +498,9 @@ function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.14 } =
   }
   bwCtx.putImageData(outImg, 0, 0);
 
-  const targetInkH = 64;
+  const targetInkH = 72;
   const scale = Math.max(1, targetInkH / inkH);
-  const pad = 20;
+  const pad = 24;
   const out = document.createElement("canvas");
   out.width = Math.round(inkW * scale + pad * 2);
   out.height = Math.round(inkH * scale + pad * 2);
@@ -404,7 +510,7 @@ function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.14 } =
   outCtx.imageSmoothingEnabled = false;
   outCtx.drawImage(bw, pad, pad, Math.round(inkW * scale), Math.round(inkH * scale));
 
-  return { isEmpty: false, canvas: out };
+  return { isEmpty: false, canvas: out, analysis };
 }
 
 function loadTesseractScript() {
@@ -519,7 +625,7 @@ export async function scanLocalOcr({ canvas, previousRows, onProgress } = {}) {
     const parsed = [];
     for (let r = 0; r < rowCount; r++) {
       if (onProgress) onProgress(`単価読取中 ${r + 1}/${rowCount}`);
-      const prep = prepareCellForOcr(canvas, colBoxes[r], { insetX: 0.1, insetY: 0.14 });
+      const prep = prepareCellForOcr(canvas, colBoxes[r], { insetX: 0.10, insetY: 0.13, isQuantity: false });
       if (prep.isEmpty) {
         parsed.push(0);
       } else {
@@ -536,28 +642,46 @@ export async function scanLocalOcr({ canvas, previousRows, onProgress } = {}) {
     if (validCount >= Math.ceil(rowCount * 0.5)) break;
   }
 
-  // Read quantities (blank check + PSM 8 / PSM 10 fallback)
+  // Read quantities (blank check + geometric stick-'1' detection + adaptive PSM)
   const quantities = [];
   for (let r = 0; r < rowCount; r++) {
     if (onProgress) onProgress(`数量読取中 ${r + 1}/${rowCount}`);
-    const prep = prepareCellForOcr(canvas, grid.quantityBoxes[r], { insetX: 0.12, insetY: 0.14 });
+    const prep = prepareCellForOcr(canvas, grid.quantityBoxes[r], {
+      insetX: 0.13,
+      insetY: 0.11,
+      isQuantity: true,
+    });
     if (prep.isEmpty) {
       quantities.push(0);
       continue;
     }
-    let text = await recognizeDigits(worker, prep.canvas, {
-      psm: "8",
-      whitelist: "0123456789",
-    });
-    if (!text) {
+
+    const { analysis } = prep;
+    if (
+      analysis.isStickOne &&
+      analysis.aspectRatio >= 2.6 &&
+      analysis.maxRowInkWidth <= Math.max(3, analysis.inkH * 0.35)
+    ) {
+      quantities.push(1);
+      continue;
+    }
+
+    const psmOrder = analysis.inkW <= analysis.inkH * 1.15 ? ["10", "8", "7"] : ["8", "7", "10"];
+    let text = "";
+    for (const psm of psmOrder) {
       text = await recognizeDigits(worker, prep.canvas, {
-        psm: "10",
+        psm,
         whitelist: "0123456789",
       });
+      if (text) break;
     }
+
     let qty = sanitizeQuantity(text);
     if (qty > 99) {
       qty = sanitizeQuantity(text.slice(0, 1));
+    }
+    if (qty === 0 && analysis.isStickOne) {
+      qty = 1;
     }
     quantities.push(qty);
   }
