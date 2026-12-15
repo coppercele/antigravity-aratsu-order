@@ -9,7 +9,7 @@ import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "
 import { MotionDetector } from "./motion.js";
 import { CameraController } from "./camera.js";
 import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js";
-import { scanLocalOcr } from "./ocr-local.js";
+import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js";
 import { OverlayRenderer } from "./overlay.js";
 import { renderQrToCanvas } from "./qrcode.js";
 
@@ -18,6 +18,7 @@ const el = {
   statusDot: document.getElementById("statusDot"),
   statusText: document.getElementById("statusText"),
   autoScanBtn: document.getElementById("autoScanBtn"),
+  priceLockBtn: document.getElementById("priceLockBtn"),
   imageFileInput: document.getElementById("imageFileInput"),
   qrBtn: document.getElementById("qrBtn"),
   settingsBtn: document.getElementById("settingsBtn"),
@@ -48,6 +49,7 @@ const el = {
   drawerRowsList: document.getElementById("drawerRowsList"),
   addRowBtn: document.getElementById("addRowBtn"),
   resetQtyBtn: document.getElementById("resetQtyBtn"),
+  drawerPriceLockBtn: document.getElementById("drawerPriceLockBtn"),
   drawerGrandTotal: document.getElementById("drawerGrandTotal"),
 
   cellEditorBackdrop: document.getElementById("cellEditorBackdrop"),
@@ -68,6 +70,7 @@ const el = {
   modeSelect: document.getElementById("modeSelect"),
   intervalRange: document.getElementById("intervalRange"),
   intervalLabel: document.getElementById("intervalLabel"),
+  lockPricesCheck: document.getElementById("lockPricesCheck"),
   showQtyBadgesCheck: document.getElementById("showQtyBadgesCheck"),
   showZeroSubtotalsCheck: document.getElementById("showZeroSubtotalsCheck"),
   testResultMsg: document.getElementById("testResultMsg"),
@@ -96,6 +99,8 @@ const state = {
   hasScannedCurrentScene: false,
   lastScanAt: 0,
   steadySinceMs: 0,
+  lockedPrices: null,
+  lastScanElapsedMs: 0,
   editingRowIndex: -1,
   toastTimer: null,
   abortController: null,
@@ -172,7 +177,13 @@ function updateHudStatus() {
 
   el.autoScanBtn.classList.toggle("is-on", state.settings.autoScan);
   el.autoScanBtn.setAttribute("aria-pressed", String(state.settings.autoScan));
-  el.autoScanBtn.textContent = state.settings.autoScan ? "自動読取 ON" : "自動読取 OFF";
+  el.autoScanBtn.textContent = state.settings.autoScan ? "自動 ON" : "自動 OFF";
+
+  const isLocked = Boolean(state.settings.lockUnitPrices);
+  el.priceLockBtn.classList.toggle("is-locked", isLocked);
+  el.priceLockBtn.setAttribute("aria-pressed", String(isLocked));
+  el.priceLockBtn.textContent = isLocked ? "単価🔒" : "単価";
+  el.drawerPriceLockBtn.textContent = isLocked ? "単価ロック ON" : "単価ロック OFF";
 
   el.pauseResumeBtn.classList.toggle("is-live", !camera.isPaused);
   el.pauseResumeBtn.classList.toggle("is-paused", camera.isPaused);
@@ -199,12 +210,14 @@ async function performScan({ force = false } = {}) {
   }
   state.abortController = new AbortController();
 
+  const t0 = performance.now();
+
   try {
-    const frame = camera.captureFrameDataUrl(1280, 0.85);
     const engine = getEffectiveEngine(state.settings);
 
     let result;
     if (engine === "gemini") {
+      const frame = camera.captureFrameDataUrl(1024, 0.80);
       result = await scanWithGemini({
         base64: frame.base64,
         mimeType: frame.mimeType,
@@ -213,25 +226,41 @@ async function performScan({ force = false } = {}) {
         signal: state.abortController.signal,
       });
     } else {
+      const frame = camera.captureFrameCanvas(960);
       result = await scanLocalOcr({
         canvas: frame.canvas,
         previousRows: state.rows,
+        lockedPrices: state.settings.lockUnitPrices ? state.lockedPrices : null,
         onProgress: (msg) => {
           el.statusText.textContent = msg;
         },
       });
     }
 
+    state.lastScanElapsedMs = Math.round(performance.now() - t0);
+
     if (result.tableDetected) {
       state.tableBox = result.tableBox;
       state.totalBox = result.totalBox;
       state.title = result.title || "";
       state.rows = result.rows;
+      if (
+        state.settings.lockUnitPrices &&
+        (!state.lockedPrices || state.lockedPrices.length !== result.rows.length) &&
+        result.rows.some((r) => r.unitPrice > 0)
+      ) {
+        state.lockedPrices = result.rows.map((r) => r.unitPrice);
+      }
       state.hasScannedCurrentScene = true;
       motion.markScanned();
       recalculateAndRender();
+      const sec = (state.lastScanElapsedMs / 1000).toFixed(1);
+      const lockSuffix = result.usedLockedPrices ? "・単価ロック中" : "";
       el.drawerSubtitle.textContent =
-        state.title || (engine === "gemini" ? "Gemini OCR 読み取り結果" : "ローカルOCR 読み取り結果（タップで修正可）");
+        state.title ||
+        (engine === "gemini"
+          ? `Gemini OCR（${sec}秒）`
+          : `ローカルOCR（${sec}秒${lockSuffix}・タップで修正可）`);
       if (result.ocrFallbackNote) {
         showToast("オフラインのため表枠のみ検出しました。セルをタップして数量を入力できます。", 3800);
       }
@@ -367,6 +396,9 @@ function renderSummaryDrawerRows() {
     priceInput.value = String(row.unitPrice);
     priceInput.addEventListener("input", () => {
       state.rows[idx].unitPrice = sanitizePrice(priceInput.value);
+      if (state.settings.lockUnitPrices) {
+        state.lockedPrices = state.rows.map((r) => r.unitPrice);
+      }
       recalculateAndRender();
     });
     priceWrap.appendChild(priceInput);
@@ -440,6 +472,9 @@ function saveCellEditor() {
   if (idx >= 0 && state.rows[idx]) {
     state.rows[idx].quantity = sanitizeQuantity(el.cellQtyInput.value);
     state.rows[idx].unitPrice = sanitizePrice(el.cellPriceInput.value);
+    if (state.settings.lockUnitPrices) {
+      state.lockedPrices = state.rows.map((r) => r.unitPrice);
+    }
     recalculateAndRender();
   }
   closeCellEditor();
@@ -464,6 +499,7 @@ function openSettingsModal() {
   el.modeSelect.value = state.settings.mode === "local" ? "local" : "auto";
   el.intervalRange.value = String(state.settings.scanIntervalMs);
   el.intervalLabel.textContent = `${(state.settings.scanIntervalMs / 1000).toFixed(1)}秒`;
+  el.lockPricesCheck.checked = state.settings.lockUnitPrices;
   el.showQtyBadgesCheck.checked = state.settings.showQuantityBadges;
   el.showZeroSubtotalsCheck.checked = state.settings.showZeroSubtotals;
   el.testResultMsg.hidden = true;
@@ -536,10 +572,28 @@ function startAutoScanLoop() {
     const sinceLastScan = now - state.lastScanAt;
     const needsScan = !state.hasScannedCurrentScene || sample.sceneChanged;
 
-    if (steadyElapsed >= 350 && needsScan && sinceLastScan >= state.settings.scanIntervalMs) {
+    if (steadyElapsed >= 180 && needsScan && sinceLastScan >= state.settings.scanIntervalMs) {
       performScan({ force: false });
     }
-  }, 120);
+  }, 80);
+}
+
+function togglePriceLock() {
+  const nextLocked = !state.settings.lockUnitPrices;
+  state.settings = saveSettings({ lockUnitPrices: nextLocked });
+  if (nextLocked) {
+    if (state.rows.some((r) => r.unitPrice > 0)) {
+      state.lockedPrices = state.rows.map((r) => r.unitPrice);
+      showToast(`単価をロックしました（${state.rows.length}行）`);
+    } else {
+      state.lockedPrices = null;
+      showToast("次の読取後に単価をロックします。");
+    }
+  } else {
+    state.lockedPrices = null;
+    showToast("単価ロックを解除しました。");
+  }
+  updateHudStatus();
 }
 
 function bindEvents() {
@@ -551,6 +605,9 @@ function bindEvents() {
     state.settings = saveSettings({ autoScan: !state.settings.autoScan });
     updateHudStatus();
   });
+
+  el.priceLockBtn.addEventListener("click", togglePriceLock);
+  el.drawerPriceLockBtn.addEventListener("click", togglePriceLock);
 
   el.imageFileInput.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
@@ -634,14 +691,21 @@ function bindEvents() {
   });
 
   el.saveSettingsBtn.addEventListener("click", () => {
+    const nextLock = el.lockPricesCheck.checked;
     state.settings = saveSettings({
       apiKey: el.apiKeyInput.value,
       model: el.modelSelect.value,
       mode: el.modeSelect.value,
       scanIntervalMs: Number(el.intervalRange.value),
+      lockUnitPrices: nextLock,
       showQuantityBadges: el.showQtyBadgesCheck.checked,
       showZeroSubtotals: el.showZeroSubtotalsCheck.checked,
     });
+    if (!nextLock) {
+      state.lockedPrices = null;
+    } else if (!state.lockedPrices && state.rows.some((r) => r.unitPrice > 0)) {
+      state.lockedPrices = state.rows.map((r) => r.unitPrice);
+    }
     updateHudStatus();
     renderOverlay();
     closeSettingsModal();
@@ -693,6 +757,9 @@ async function init() {
   registerServiceWorker();
   startAutoScanLoop();
   await startCameraFlow();
+  if (getEffectiveEngine(state.settings) === "local") {
+    prewarmLocalOcr();
+  }
 }
 
 init();

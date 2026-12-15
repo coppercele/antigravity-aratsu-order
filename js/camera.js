@@ -212,9 +212,9 @@ export class CameraController {
   }
 
   /**
-   * Capture current active frame resized proportionally to maxDim as JPEG base64 + canvas.
+   * Capture current active frame resized proportionally to maxDim as a Canvas (no JPEG overhead).
    */
-  captureFrameDataUrl(maxDim = 1280, quality = 0.85) {
+  captureFrameCanvas(maxDim = 960) {
     const source = this.getActiveElement();
     const { width: srcW, height: srcH } = this.getSourceDimensions();
     if (!source || srcW <= 0 || srcH <= 0) {
@@ -231,6 +231,14 @@ export class CameraController {
     const ctx = canvas.getContext("2d");
     ctx.drawImage(source, 0, 0, width, height);
 
+    return { width, height, canvas };
+  }
+
+  /**
+   * Capture current active frame resized proportionally to maxDim as JPEG base64 + canvas.
+   */
+  captureFrameDataUrl(maxDim = 1024, quality = 0.80) {
+    const { width, height, canvas } = this.captureFrameCanvas(maxDim);
     const dataUrl = canvas.toDataURL("image/jpeg", quality);
     const base64 = dataUrl.split(",")[1] || "";
 

@@ -4,7 +4,7 @@ import { sanitizePrice, sanitizeQuantity } from "./calculator.js";
 const TESSERACT_CDN = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
 
 let tesseractScriptPromise = null;
-let tesseractWorkerPromise = null;
+let workerPoolPromise = null;
 
 function clusterPeaks(entries, thresh, minGap) {
   const peaks = [];
@@ -498,9 +498,9 @@ function prepareCellForOcr(sourceCanvas, box, { insetX = 0.12, insetY = 0.12, is
   }
   bwCtx.putImageData(outImg, 0, 0);
 
-  const targetInkH = 72;
+  const targetInkH = 44;
   const scale = Math.max(1, targetInkH / inkH);
-  const pad = 24;
+  const pad = 14;
   const out = document.createElement("canvas");
   out.width = Math.round(inkW * scale + pad * 2);
   out.height = Math.round(inkH * scale + pad * 2);
@@ -536,42 +536,97 @@ function loadTesseractScript() {
   return tesseractScriptPromise;
 }
 
-async function getTesseractWorker(onProgress) {
-  if (tesseractWorkerPromise) return tesseractWorkerPromise;
+async function getWorkerPool(onProgress) {
+  if (workerPoolPromise) return workerPoolPromise;
 
-  tesseractWorkerPromise = (async () => {
+  workerPoolPromise = (async () => {
     if (onProgress) onProgress("OCRエンジン読込中...");
     const Tesseract = await loadTesseractScript();
-    const worker = await Tesseract.createWorker("eng", 1, {
-      logger: (m) => {
-        if (onProgress && m.status === "loading language traineddata") {
-          const pct = Math.round((m.progress || 0) * 100);
-          onProgress(`OCR辞書読込中 ${pct}%`);
+    const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
+    const poolSize = Math.min(3, Math.max(2, cores >= 6 ? 3 : 2));
+
+    let reportedPct = -1;
+    const workers = await Promise.all(
+      Array.from({ length: poolSize }, (_, idx) =>
+        Tesseract.createWorker("eng", 1, {
+          logger: (m) => {
+            if (idx === 0 && onProgress && m.status === "loading language traineddata") {
+              const pct = Math.round((m.progress || 0) * 100);
+              if (pct !== reportedPct) {
+                reportedPct = pct;
+                onProgress(`OCR辞書読込中 ${pct}%`);
+              }
+            }
+          },
+        }).then((w) => {
+          w._lastParamsKey = "";
+          return w;
+        })
+      )
+    );
+
+    const idle = [...workers];
+    const waiters = [];
+
+    const acquire = () => {
+      if (idle.length > 0) return Promise.resolve(idle.pop());
+      return new Promise((resolve) => waiters.push(resolve));
+    };
+
+    const release = (worker) => {
+      if (waiters.length > 0) {
+        const next = waiters.shift();
+        next(worker);
+      } else {
+        idle.push(worker);
+      }
+    };
+
+    return {
+      size: poolSize,
+      async run(taskFn) {
+        const worker = await acquire();
+        try {
+          return await taskFn(worker);
+        } finally {
+          release(worker);
         }
       },
-    });
-    return worker;
+    };
   })().catch((err) => {
-    tesseractWorkerPromise = null;
+    workerPoolPromise = null;
     throw err;
   });
 
-  return tesseractWorkerPromise;
+  return workerPoolPromise;
+}
+
+/**
+ * Pre-warm the Local OCR worker pool in the background.
+ */
+export function prewarmLocalOcr() {
+  getWorkerPool(null).catch(() => {
+    // Ignore offline errors during background pre-warm
+  });
 }
 
 async function recognizeDigits(worker, canvas, { psm = "7", whitelist = "0123456789" } = {}) {
-  await worker.setParameters({
-    tessedit_pageseg_mode: psm,
-    tessedit_char_whitelist: whitelist,
-  });
+  const key = `${psm}|${whitelist}`;
+  if (worker._lastParamsKey !== key) {
+    await worker.setParameters({
+      tessedit_pageseg_mode: psm,
+      tessedit_char_whitelist: whitelist,
+    });
+    worker._lastParamsKey = key;
+  }
   const { data } = await worker.recognize(canvas);
   return (data?.text || "").trim();
 }
 
 /**
- * Browser-side Local OCR: detects table grid, reads printed prices & handwritten quantities.
+ * Browser-side Local OCR: detects table grid, reads printed prices & handwritten quantities in parallel.
  */
-export async function scanLocalOcr({ canvas, previousRows, onProgress } = {}) {
+export async function scanLocalOcr({ canvas, previousRows, lockedPrices, onProgress } = {}) {
   const grid = detectTableGridFromCanvas(canvas);
   if (!grid.detected) {
     return {
@@ -590,106 +645,144 @@ export async function scanLocalOcr({ canvas, previousRows, onProgress } = {}) {
       ? previousRows[idx].label
       : `品目 ${idx + 1}`;
 
-  let worker;
-  try {
-    worker = await getTesseractWorker(onProgress);
-  } catch {
-    // Graceful offline fallback: keep detected table geometry with editable rows
-    const fallbackRows = Array.from({ length: rowCount }, (_, idx) => {
-      const prev = previousRows?.[idx] || DEFAULT_DEMO_ROWS[idx];
-      return {
-        label: getLabel(idx),
-        unitPrice: sanitizePrice(prev?.unitPrice),
-        quantity: sanitizeQuantity(prev?.quantity),
-        quantityBox: grid.quantityBoxes[idx],
-        subtotalBox: grid.subtotalBoxes[idx],
-      };
-    });
-    return {
-      engine: "local",
-      tableDetected: true,
-      ocrFallbackNote: true,
-      title: "ローカル表検出（オフライン）",
-      tableBox: grid.tableBox,
-      rows: fallbackRows,
-      totalBox: grid.totalBox,
-    };
-  }
+  const hasLockedPrices =
+    Array.isArray(lockedPrices) &&
+    lockedPrices.length === rowCount &&
+    lockedPrices.some((p) => sanitizePrice(p) > 0);
 
-  // Read unit prices (try col[1] first; if <50% look like prices >= 50 and col[2] exists, try col[2])
-  let chosenPriceCol = grid.priceColumnCandidates[0] || [];
-  let unitPrices = [];
+  // Prepare price cells only if not locked
+  const pricePrepsByCol = hasLockedPrices
+    ? null
+    : grid.priceColumnCandidates.map((colBoxes) =>
+        colBoxes.map((box) =>
+          prepareCellForOcr(canvas, box, { insetX: 0.10, insetY: 0.13, isQuantity: false })
+        )
+      );
 
-  for (let cIdx = 0; cIdx < grid.priceColumnCandidates.length; cIdx++) {
-    const colBoxes = grid.priceColumnCandidates[cIdx];
-    const parsed = [];
-    for (let r = 0; r < rowCount; r++) {
-      if (onProgress) onProgress(`単価読取中 ${r + 1}/${rowCount}`);
-      const prep = prepareCellForOcr(canvas, colBoxes[r], { insetX: 0.10, insetY: 0.13, isQuantity: false });
-      if (prep.isEmpty) {
-        parsed.push(0);
-      } else {
-        const text = await recognizeDigits(worker, prep.canvas, {
-          psm: "7",
-          whitelist: "0123456789,",
-        });
-        parsed.push(sanitizePrice(text));
-      }
-    }
-    const validCount = parsed.filter((p) => p >= 50).length;
-    unitPrices = parsed;
-    chosenPriceCol = colBoxes;
-    if (validCount >= Math.ceil(rowCount * 0.5)) break;
-  }
+  // Prepare quantity cells up front (instant blank & stick-1 detection)
+  const qtyPreps = grid.quantityBoxes.map((box) =>
+    prepareCellForOcr(canvas, box, { insetX: 0.13, insetY: 0.11, isQuantity: true })
+  );
 
-  // Read quantities (blank check + geometric stick-'1' detection + adaptive PSM)
-  const quantities = [];
+  const qtyResults = new Array(rowCount).fill(0);
+  const qtyTodoIndices = [];
+
   for (let r = 0; r < rowCount; r++) {
-    if (onProgress) onProgress(`数量読取中 ${r + 1}/${rowCount}`);
-    const prep = prepareCellForOcr(canvas, grid.quantityBoxes[r], {
-      insetX: 0.13,
-      insetY: 0.11,
-      isQuantity: true,
-    });
+    const prep = qtyPreps[r];
     if (prep.isEmpty) {
-      quantities.push(0);
+      qtyResults[r] = 0;
       continue;
     }
-
     const { analysis } = prep;
     if (
       analysis.isStickOne &&
       analysis.aspectRatio >= 2.6 &&
       analysis.maxRowInkWidth <= Math.max(3, analysis.inkH * 0.35)
     ) {
-      quantities.push(1);
+      qtyResults[r] = 1;
       continue;
     }
+    qtyTodoIndices.push(r);
+  }
 
-    const psmOrder = analysis.inkW <= analysis.inkH * 1.15 ? ["10", "8", "7"] : ["8", "7", "10"];
-    let text = "";
-    for (const psm of psmOrder) {
-      text = await recognizeDigits(worker, prep.canvas, {
-        psm,
-        whitelist: "0123456789",
+  const needPriceOcr = !hasLockedPrices && pricePrepsByCol.some((col) => col.some((p) => !p.isEmpty));
+  const needQtyOcr = qtyTodoIndices.length > 0;
+
+  let pool = null;
+  if (needPriceOcr || needQtyOcr) {
+    try {
+      pool = await getWorkerPool(onProgress);
+    } catch {
+      // Graceful offline fallback: keep detected table geometry with editable rows
+      const fallbackRows = Array.from({ length: rowCount }, (_, idx) => {
+        const prev = previousRows?.[idx] || DEFAULT_DEMO_ROWS[idx];
+        return {
+          label: getLabel(idx),
+          unitPrice: hasLockedPrices ? sanitizePrice(lockedPrices[idx]) : sanitizePrice(prev?.unitPrice),
+          quantity: qtyResults[idx] || sanitizeQuantity(prev?.quantity),
+          quantityBox: grid.quantityBoxes[idx],
+          subtotalBox: grid.subtotalBoxes[idx],
+        };
       });
-      if (text) break;
+      return {
+        engine: "local",
+        tableDetected: true,
+        ocrFallbackNote: true,
+        usedLockedPrices: hasLockedPrices,
+        title: "ローカル表検出（オフライン）",
+        tableBox: grid.tableBox,
+        rows: fallbackRows,
+        totalBox: grid.totalBox,
+      };
     }
+  }
 
-    let qty = sanitizeQuantity(text);
-    if (qty > 99) {
-      qty = sanitizeQuantity(text.slice(0, 1));
+  // Unit prices: locked fast-path or parallel OCR
+  let chosenPriceCol = grid.priceColumnCandidates[0] || [];
+  let unitPrices = hasLockedPrices
+    ? lockedPrices.map((p) => sanitizePrice(p))
+    : new Array(rowCount).fill(0);
+
+  if (!hasLockedPrices && pool) {
+    for (let cIdx = 0; cIdx < pricePrepsByCol.length; cIdx++) {
+      const preps = pricePrepsByCol[cIdx];
+      const colBoxes = grid.priceColumnCandidates[cIdx];
+      if (onProgress) onProgress("単価を並列読取中...");
+
+      const parsed = await Promise.all(
+        preps.map((prep) => {
+          if (prep.isEmpty) return Promise.resolve(0);
+          return pool.run(async (worker) => {
+            const text = await recognizeDigits(worker, prep.canvas, {
+              psm: "7",
+              whitelist: "0123456789,",
+            });
+            return sanitizePrice(text);
+          });
+        })
+      );
+
+      unitPrices = parsed;
+      chosenPriceCol = colBoxes;
+      const validCount = parsed.filter((p) => p >= 50).length;
+      if (validCount >= Math.ceil(rowCount * 0.5)) break;
     }
-    if (qty === 0 && analysis.isStickOne) {
-      qty = 1;
-    }
-    quantities.push(qty);
+  }
+
+  // Quantities: parallel OCR for remaining non-empty, non-stick-1 cells
+  if (needQtyOcr && pool) {
+    if (onProgress) onProgress("数量を並列読取中...");
+    await Promise.all(
+      qtyTodoIndices.map((r) =>
+        pool.run(async (worker) => {
+          const prep = qtyPreps[r];
+          const { analysis } = prep;
+          const psmOrder = analysis.inkW <= analysis.inkH * 1.15 ? ["10", "8"] : ["8", "7"];
+          let text = "";
+          for (const psm of psmOrder) {
+            text = await recognizeDigits(worker, prep.canvas, {
+              psm,
+              whitelist: "0123456789",
+            });
+            if (text) break;
+          }
+          let qty = sanitizeQuantity(text);
+          if (qty > 99) {
+            qty = sanitizeQuantity(text.slice(0, 1));
+          }
+          if (qty === 0 && analysis.isStickOne) {
+            qty = 1;
+          }
+          qtyResults[r] = qty;
+        })
+      )
+    );
   }
 
   const rows = Array.from({ length: rowCount }, (_, idx) => ({
     label: getLabel(idx),
     unitPrice: unitPrices[idx] ?? 0,
-    quantity: quantities[idx] ?? 0,
+    quantity: qtyResults[idx] ?? 0,
     quantityBox: grid.quantityBoxes[idx],
     subtotalBox: grid.subtotalBoxes[idx],
     priceBox: chosenPriceCol[idx] || null,
@@ -698,7 +791,8 @@ export async function scanLocalOcr({ canvas, previousRows, onProgress } = {}) {
   return {
     engine: "local",
     tableDetected: true,
-    title: "ローカルOCR 読み取り結果",
+    usedLockedPrices: hasLockedPrices,
+    title: hasLockedPrices ? "ローカルOCR（単価ロック）" : "ローカルOCR 読み取り結果",
     tableBox: grid.tableBox,
     rows,
     totalBox: grid.totalBox,

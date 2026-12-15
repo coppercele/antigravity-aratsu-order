@@ -11,7 +11,8 @@ export const DEFAULT_SETTINGS = {
   model: "gemini-2.5-flash",
   mode: "auto", // "auto" | "gemini" | "local"
   autoScan: true,
-  scanIntervalMs: 2500,
+  scanIntervalMs: 1500,
+  lockUnitPrices: false,
   showQuantityBadges: true,
   showZeroSubtotals: false,
 };
@@ -39,7 +40,7 @@ export function loadSettings() {
       ...DEFAULT_SETTINGS,
       ...parsed,
       apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "",
-      scanIntervalMs: Math.min(6000, Math.max(1500, Number(parsed.scanIntervalMs) || DEFAULT_SETTINGS.scanIntervalMs)),
+      scanIntervalMs: Math.min(5000, Math.max(800, Number(parsed.scanIntervalMs) || DEFAULT_SETTINGS.scanIntervalMs)),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -52,7 +53,7 @@ export function loadSettings() {
 export function saveSettings(partial) {
   const next = { ...loadSettings(), ...partial };
   next.apiKey = typeof next.apiKey === "string" ? next.apiKey.trim() : "";
-  next.scanIntervalMs = Math.min(6000, Math.max(1500, Number(next.scanIntervalMs) || DEFAULT_SETTINGS.scanIntervalMs));
+  next.scanIntervalMs = Math.min(5000, Math.max(800, Number(next.scanIntervalMs) || DEFAULT_SETTINGS.scanIntervalMs));
   try {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
   } catch {

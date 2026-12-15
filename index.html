@@ -24,7 +24,10 @@
 
       <div class="hud-actions">
         <button id="autoScanBtn" class="hud-btn is-on" type="button" aria-pressed="true">
-          自動読取 ON
+          自動 ON
+        </button>
+        <button id="priceLockBtn" class="hud-btn" type="button" aria-pressed="false" title="単価をロックして2枚目以降の読取を高速化">
+          単価
         </button>
         <label class="hud-btn" for="imageFileInput" role="button" tabindex="0">
           画像
@@ -102,6 +105,7 @@
         <div class="drawer-footer-actions">
           <button id="addRowBtn" class="secondary-btn small" type="button">＋ 行を追加</button>
           <button id="resetQtyBtn" class="secondary-btn small" type="button">数量をリセット</button>
+          <button id="drawerPriceLockBtn" class="secondary-btn small" type="button">単価ロック OFF</button>
         </div>
         <div class="drawer-grand-total">
           <span>合計金額</span>
@@ -186,9 +190,14 @@
         </div>
 
         <div class="field-group">
-          <label for="intervalRange">自動読取の間隔: <span id="intervalLabel">2.5秒</span></label>
-          <input id="intervalRange" type="range" min="1500" max="6000" step="500" value="2500" />
+          <label for="intervalRange">自動読取の間隔: <span id="intervalLabel">1.5秒</span></label>
+          <input id="intervalRange" type="range" min="800" max="5000" step="200" value="1500" />
         </div>
+
+        <label class="checkbox-row">
+          <input id="lockPricesCheck" type="checkbox" />
+          <span>単価をロック（同じ学校の連続読取を高速化）</span>
+        </label>
 
         <label class="checkbox-row">
           <input id="showQtyBadgesCheck" type="checkbox" />
