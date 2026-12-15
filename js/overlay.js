@@ -1,10 +1,10 @@
-import { formatYen } from "./calculator.js?v=16";
+import { formatYen } from "./calculator.js?v=17";
 import {
   computeDisplayTransform,
   inferFallbackTotalBox,
   normalizedBoxToPixels,
   sanitizeBox,
-} from "./geometry.js?v=16";
+} from "./geometry.js?v=17";
 
 /**
  * Renders aligned subtotal, quantity-badge, and grand-total overlays over the camera/canvas stage.

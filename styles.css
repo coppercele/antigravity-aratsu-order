@@ -195,9 +195,52 @@ label[role="button"] {
   position: absolute;
   z-index: 8;
   pointer-events: none;
-  border: 2.5px dashed #3b82f6;
-  border-radius: 6px;
-  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.45));
+  border: 3.5px dashed #2563eb;
+  border-radius: 8px;
+  box-shadow: 0 0 0 2000px rgba(2, 6, 23, 0.38);
+}
+
+.guide-corner {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-color: #38bdf8;
+  border-style: solid;
+  border-width: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px rgba(2, 6, 23, 0.75));
+}
+
+.guide-corner.tl {
+  top: -4px;
+  left: -4px;
+  border-top-width: 5px;
+  border-left-width: 5px;
+  border-top-left-radius: 8px;
+}
+
+.guide-corner.tr {
+  top: -4px;
+  right: -4px;
+  border-top-width: 5px;
+  border-right-width: 5px;
+  border-top-right-radius: 8px;
+}
+
+.guide-corner.bl {
+  bottom: -4px;
+  left: -4px;
+  border-bottom-width: 5px;
+  border-left-width: 5px;
+  border-bottom-left-radius: 8px;
+}
+
+.guide-corner.br {
+  bottom: -4px;
+  right: -4px;
+  border-bottom-width: 5px;
+  border-right-width: 5px;
+  border-bottom-right-radius: 8px;
 }
 
 .overlay-layer {

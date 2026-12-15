@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icons/icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=16" />
+  <link rel="stylesheet" href="styles.css?v=17" />
 </head>
 <body>
   <div class="app-shell">
@@ -49,7 +49,12 @@
     <main id="cameraStage" class="camera-stage">
       <video id="cameraVideo" playsinline webkit-playsinline muted autoplay></video>
       <canvas id="freezeCanvas" hidden></canvas>
-      <div id="scanGuideBox" class="scan-guide-box" aria-hidden="true" hidden></div>
+      <div id="scanGuideBox" class="scan-guide-box" aria-hidden="true" hidden>
+        <span class="guide-corner tl"></span>
+        <span class="guide-corner tr"></span>
+        <span class="guide-corner bl"></span>
+        <span class="guide-corner br"></span>
+      </div>
       <div id="overlayLayer" class="overlay-layer"></div>
 
       <div id="pausedBanner" class="paused-banner" hidden>
@@ -89,7 +94,7 @@
       </button>
 
       <div class="bottom-right">
-        <span id="appVersionBadge" class="version-badge">V16</span>
+        <span id="appVersionBadge" class="version-badge">V17</span>
         <button id="scanNowBtn" class="scan-btn" type="button">
           <span id="scanSpinner" class="spinner" hidden></span>
           <span id="scanBtnText">読取</span>
@@ -302,6 +307,6 @@
       }, 5000);
     })();
   </script>
-  <script type="module" src="js/app.js?v=16"></script>
+  <script type="module" src="js/app.js?v=17"></script>
 </body>
 </html>
