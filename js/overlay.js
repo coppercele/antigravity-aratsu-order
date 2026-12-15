@@ -1,10 +1,10 @@
-import { formatYen } from "./calculator.js?v=15";
+import { formatYen } from "./calculator.js?v=16";
 import {
   computeDisplayTransform,
   inferFallbackTotalBox,
   normalizedBoxToPixels,
   sanitizeBox,
-} from "./geometry.js?v=15";
+} from "./geometry.js?v=16";
 
 /**
  * Renders aligned subtotal, quantity-badge, and grand-total overlays over the camera/canvas stage.
@@ -72,11 +72,11 @@ export class OverlayRenderer {
         const pricePx = normalizedBoxToPixels(row.priceBox, transform);
         if (pricePx) {
           const isZeroPrice = row.unitPrice <= 0;
-          const priceText = formatYen(row.unitPrice, true);
-          const innerW = Math.max(12, pricePx.width - 8);
+          const priceText = formatYen(row.unitPrice, false);
+          const innerW = Math.max(12, pricePx.width - 6);
           const priceFontSize = Math.max(
-            8,
-            Math.min(20, pricePx.height * 0.54, innerW / Math.max(2.2, priceText.length * 0.68))
+            10,
+            Math.min(26, pricePx.height * 0.68, innerW / Math.max(2.0, priceText.length * 0.60))
           );
 
           const priceCell = document.createElement("button");
@@ -126,11 +126,11 @@ export class OverlayRenderer {
       const subPx = normalizedBoxToPixels(row.subtotalBox, transform);
       if (subPx) {
         const isZero = row.quantity <= 0 || row.subtotal <= 0;
-        const text = isZero && !showZeroSubtotals ? "—" : formatYen(row.subtotal, true);
-        const innerW = Math.max(12, subPx.width - 10);
+        const text = isZero && !showZeroSubtotals ? "—" : formatYen(row.subtotal, false);
+        const innerW = Math.max(12, subPx.width - 8);
         const fontSize = Math.max(
-          9,
-          Math.min(24, subPx.height * 0.56, innerW / Math.max(2.2, text.length * 0.66))
+          10,
+          Math.min(28, subPx.height * 0.68, innerW / Math.max(2.0, text.length * 0.60))
         );
 
         const cell = document.createElement("button");

@@ -1,21 +1,21 @@
-const CACHE_NAME = "order-ocr-pwa-v15";
+const CACHE_NAME = "order-ocr-pwa-v16";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=15",
+  "./styles.css?v=16",
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./js/config.js?v=15",
-  "./js/calculator.js?v=15",
-  "./js/geometry.js?v=15",
-  "./js/motion.js?v=15",
-  "./js/camera.js?v=15",
-  "./js/ocr-gemini.js?v=15",
-  "./js/ocr-local.js?v=15",
-  "./js/overlay.js?v=15",
-  "./js/qrcode.js?v=15",
-  "./js/app.js?v=15",
+  "./js/config.js?v=16",
+  "./js/calculator.js?v=16",
+  "./js/geometry.js?v=16",
+  "./js/motion.js?v=16",
+  "./js/camera.js?v=16",
+  "./js/ocr-gemini.js?v=16",
+  "./js/ocr-local.js?v=16",
+  "./js/overlay.js?v=16",
+  "./js/qrcode.js?v=16",
+  "./js/app.js?v=16",
 ];
 
 self.addEventListener("install", (event) => {
