@@ -5,15 +5,15 @@ import {
   getEffectiveEngine,
   loadSettings,
   saveSettings,
-} from "./config.js?v=17";
-import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=17";
-import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=17";
-import { MotionDetector } from "./motion.js?v=17";
-import { CameraController } from "./camera.js?v=17";
-import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=17";
-import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=17";
-import { OverlayRenderer } from "./overlay.js?v=17";
-import { renderQrToCanvas } from "./qrcode.js?v=17";
+} from "./config.js?v=18";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=18";
+import { computeDisplayTransform, computeGuideRect } from "./geometry.js?v=18";
+import { MotionDetector } from "./motion.js?v=18";
+import { CameraController } from "./camera.js?v=18";
+import { scanWithGemini, testGeminiConnection } from "./ocr-gemini.js?v=18";
+import { prewarmLocalOcr, scanLocalOcr } from "./ocr-local.js?v=18";
+import { OverlayRenderer } from "./overlay.js?v=18";
+import { renderQrToCanvas } from "./qrcode.js?v=18";
 
 const el = {
   statusPillBtn: document.getElementById("statusPillBtn"),

@@ -1,5 +1,5 @@
-import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=17";
-import { sanitizeBox } from "./geometry.js?v=17";
+import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=18";
+import { sanitizeBox } from "./geometry.js?v=18";
 
 export class GeminiApiError extends Error {
   constructor(message, { status = 0, isAuthError = false, isRateLimit = false } = {}) {

@@ -1,12 +1,28 @@
-import { DEFAULT_DEMO_ROWS } from "./config.js?v=17";
-import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=17";
+import { DEFAULT_DEMO_ROWS } from "./config.js?v=18";
+import { sanitizePrice, sanitizeQuantity } from "./calculator.js?v=18";
 
 const TESSERACT_CDN = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
-const FAST_LANG_PATH = "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_fast";
+const TESSERACT_LANG_PATH = "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int";
 
 let tesseractScriptPromise = null;
 let workerPoolPromise = null;
 let activeProgressCb = null;
+let lastProgressMsg = "";
+
+function reportProgress(msg) {
+  lastProgressMsg = msg;
+  if (activeProgressCb) activeProgressCb(msg);
+}
+
+function withTimeout(promise, ms, message) {
+  let timerId = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== null) clearTimeout(timerId);
+  });
+}
 
 function clusterPeaks(entries, thresh, minGap) {
   const peaks = [];
@@ -712,7 +728,7 @@ function loadTesseractScript() {
   }
   if (tesseractScriptPromise) return tesseractScriptPromise;
 
-  tesseractScriptPromise = new Promise((resolve, reject) => {
+  const loadPromise = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = TESSERACT_CDN;
     script.async = true;
@@ -721,53 +737,120 @@ function loadTesseractScript() {
       else reject(new Error("Tesseract.js failed to initialize."));
     };
     script.onerror = () => {
-      tesseractScriptPromise = null;
       reject(new Error("Tesseract.js script failed to load."));
     };
     document.head.appendChild(script);
   });
+
+  tesseractScriptPromise = withTimeout(
+    loadPromise,
+    15000,
+    "OCRスクリプトの読込がタイムアウトしました"
+  ).catch((err) => {
+    tesseractScriptPromise = null;
+    throw err;
+  });
+
   return tesseractScriptPromise;
+}
+
+async function createOcrWorker(
+  Tesseract,
+  onLog,
+  { langPath = TESSERACT_LANG_PATH, timeoutMs = 20000 } = {}
+) {
+  let timedOut = false;
+  const workerPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const opts = {
+      logger: onLog,
+      errorHandler: (err) => {
+        if (!settled) {
+          settled = true;
+          reject(err instanceof Error ? err : new Error(String(err || "OCR worker error")));
+        }
+        return err;
+      },
+    };
+    if (langPath) opts.langPath = langPath;
+
+    Tesseract.createWorker("eng", 1, opts)
+      .then((w) => {
+        if (timedOut) {
+          w.terminate?.().catch?.(() => {});
+          return;
+        }
+        if (!settled) {
+          settled = true;
+          w._lastParamsKey = "";
+          resolve(w);
+        }
+      })
+      .catch((err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+  });
+
+  return withTimeout(
+    workerPromise,
+    timeoutMs,
+    "OCRエンジンの起動がタイムアウトしました"
+  ).catch((err) => {
+    timedOut = true;
+    throw err;
+  });
 }
 
 async function createFastWorker(Tesseract, onLog) {
   try {
-    const w = await Tesseract.createWorker("eng", 1, {
-      langPath: FAST_LANG_PATH,
-      logger: onLog,
+    return await createOcrWorker(Tesseract, onLog, {
+      langPath: TESSERACT_LANG_PATH,
+      timeoutMs: 20000,
     });
-    w._lastParamsKey = "";
-    return w;
   } catch {
-    const w = await Tesseract.createWorker("eng", 1, { logger: onLog });
-    w._lastParamsKey = "";
-    return w;
+    return await createOcrWorker(Tesseract, onLog, {
+      langPath: null,
+      timeoutMs: 20000,
+    });
   }
 }
 
 async function getWorkerPool(onProgress) {
   if (onProgress) activeProgressCb = onProgress;
-  if (workerPoolPromise) return workerPoolPromise;
+  if (workerPoolPromise) {
+    if (onProgress && lastProgressMsg) onProgress(lastProgressMsg);
+    return workerPoolPromise;
+  }
 
   workerPoolPromise = (async () => {
-    if (activeProgressCb) activeProgressCb("OCRエンジン読込中...");
+    reportProgress("OCRエンジン読込中...");
     const Tesseract = await loadTesseractScript();
     const isIOS = typeof navigator !== "undefined" && /iP(hone|ad|od)/i.test(navigator.userAgent);
     const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4;
-    const targetPoolSize = isIOS ? 2 : Math.min(3, Math.max(2, cores >= 6 ? 3 : 2));
+    const targetPoolSize = isIOS ? 1 : Math.min(3, Math.max(2, cores >= 6 ? 3 : 2));
 
     let reportedPct = -1;
     const onLog = (m) => {
-      if (activeProgressCb && m.status === "loading language traineddata") {
+      if (!m || !m.status) return;
+      if (m.status === "loading tesseract core") {
+        reportProgress("OCRコア読込中...");
+      } else if (m.status === "initializing tesseract") {
+        reportProgress("OCR初期化中...");
+      } else if (m.status === "loading language traineddata") {
         const pct = Math.round((m.progress || 0) * 100);
         if (pct !== reportedPct) {
           reportedPct = pct;
-          activeProgressCb(`OCR辞書読込中 ${pct}%`);
+          reportProgress(`OCR辞書読込中 ${pct}%`);
         }
       }
     };
 
     // Start Worker #1 alone first so first scan begins immediately without IndexedDB/WASM contention
     const firstWorker = await createFastWorker(Tesseract, onLog);
+    lastProgressMsg = "";
     const idle = [firstWorker];
     const waiters = [];
 
@@ -803,14 +886,23 @@ async function getWorkerPool(onProgress) {
       size: targetPoolSize,
       async run(taskFn) {
         const worker = await acquire();
+        let failed = false;
         try {
           return await taskFn(worker);
+        } catch (err) {
+          failed = true;
+          workerPoolPromise = null;
+          worker.terminate?.().catch?.(() => {});
+          throw err;
         } finally {
-          release(worker);
+          if (!failed) {
+            release(worker);
+          }
         }
       },
     };
   })().catch((err) => {
+    lastProgressMsg = "";
     workerPoolPromise = null;
     throw err;
   });
@@ -830,13 +922,21 @@ export function prewarmLocalOcr() {
 async function recognizeDigits(worker, canvas, { psm = "7", whitelist = "0123456789" } = {}) {
   const key = `${psm}|${whitelist}`;
   if (worker._lastParamsKey !== key) {
-    await worker.setParameters({
-      tessedit_pageseg_mode: psm,
-      tessedit_char_whitelist: whitelist,
-    });
+    await withTimeout(
+      worker.setParameters({
+        tessedit_pageseg_mode: psm,
+        tessedit_char_whitelist: whitelist,
+      }),
+      10000,
+      "OCR認識がタイムアウトしました"
+    );
     worker._lastParamsKey = key;
   }
-  const { data } = await worker.recognize(canvas);
+  const { data } = await withTimeout(
+    worker.recognize(canvas),
+    10000,
+    "OCR認識がタイムアウトしました"
+  );
   return (data?.text || "").trim();
 }
 
