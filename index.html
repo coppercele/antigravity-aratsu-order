@@ -6,307 +6,145 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="注文書OCR" />
-  <title>注文書OCR小計カメラ</title>
+  <meta name="apple-mobile-web-app-title" content="注文書計算" />
+  <title>注文書 計算表</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icons/icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=19" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top HUD -->
-    <header class="top-hud">
-      <button id="statusPillBtn" class="status-pill" type="button" title="設定を開く">
-        <span id="statusDot" class="status-dot"></span>
-        <span id="statusText">起動中...</span>
-      </button>
-
-      <div class="hud-actions">
-        <button id="autoScanBtn" class="hud-btn is-on" type="button" aria-pressed="true">
-          自動 ON
-        </button>
-        <button id="priceLockBtn" class="hud-btn" type="button" aria-pressed="false" title="単価をロックして2枚目以降の読取を高速化">
-          単価
-        </button>
-        <label class="hud-btn" for="imageFileInput" role="button" tabindex="0">
-          画像
-        </label>
-        <input id="imageFileInput" type="file" accept="image/*" hidden />
-        <button id="qrBtn" class="hud-btn" type="button" aria-label="QRコードを表示">
-          QR
-        </button>
-        <button id="torchBtn" class="hud-btn icon-only" type="button" aria-label="ライト切替" aria-pressed="false" hidden>
-          🔦
-        </button>
-        <button id="settingsBtn" class="hud-btn icon-only" type="button" aria-label="設定">
-          ⚙
-        </button>
+    <!-- Top Bar -->
+    <header class="top-bar">
+      <div class="top-title-wrap">
+        <h1 class="app-title">注文書 計算表</h1>
+        <span id="appVersionBadge" class="version-badge">V19</span>
+      </div>
+      <div class="top-actions">
+        <button id="editItemsBtn" class="top-btn" type="button">編集</button>
+        <button id="qrBtn" class="top-btn" type="button" aria-label="QRコードを表示">QR</button>
       </div>
     </header>
 
-    <!-- Main Camera / Freeze Stage -->
-    <main id="cameraStage" class="camera-stage">
-      <video id="cameraVideo" playsinline webkit-playsinline muted autoplay></video>
-      <canvas id="freezeCanvas" hidden></canvas>
-      <div id="scanGuideBox" class="scan-guide-box" aria-hidden="true" hidden>
-        <span class="guide-corner tl"></span>
-        <span class="guide-corner tr"></span>
-        <span class="guide-corner bl"></span>
-        <span class="guide-corner br"></span>
-      </div>
-      <div id="overlayLayer" class="overlay-layer"></div>
-
-      <div id="pausedBanner" class="paused-banner" hidden>
-        一時停止中 — セルをタップして数量・単価を修正できます
-      </div>
-
-      <div id="toastBanner" class="toast-banner" hidden></div>
-
-      <!-- Camera fallback / start prompt -->
-      <div id="cameraFallback" class="camera-fallback" hidden>
-        <div class="fallback-card">
-          <h2>カメラの起動</h2>
-          <p id="fallbackMessage">カメラ映像を準備しています。</p>
-          <div class="fallback-actions">
-            <button id="retryCameraBtn" class="primary-btn" type="button">カメラを起動</button>
-            <label class="secondary-btn" for="imageFileInput" role="button" tabindex="0">
-              画像から読み込む
-            </label>
-            <button id="hardReloadBtn" class="secondary-btn" type="button" hidden>
-              キャッシュを削除して再読み込み
-            </button>
-          </div>
-        </div>
-      </div>
+    <!-- Main Order Table -->
+    <main class="table-container">
+      <table class="order-table" aria-label="注文書計算表">
+        <thead>
+          <tr>
+            <th class="col-name">品名</th>
+            <th class="col-price">単価</th>
+            <th class="col-qty">数量</th>
+            <th class="col-sub">小計</th>
+          </tr>
+        </thead>
+        <tbody id="orderTableBody"></tbody>
+      </table>
     </main>
 
-    <!-- Bottom Control Bar -->
-    <footer class="bottom-bar">
-      <button id="summaryBtn" class="summary-btn" type="button">
-        <span class="summary-label">合計 <span id="summaryCountBadge" class="count-badge">0点</span></span>
-        <strong id="summaryTotalText" class="summary-total">¥0</strong>
-      </button>
-
-      <button id="pauseResumeBtn" class="pause-btn is-live" type="button">
-        <span id="pauseBtnIcon" class="pause-icon">⏸</span>
-        <span id="pauseBtnText">停止</span>
-      </button>
-
-      <div class="bottom-right">
-        <span id="appVersionBadge" class="version-badge">V18</span>
-        <button id="scanNowBtn" class="scan-btn" type="button">
-          <span id="scanSpinner" class="spinner" hidden></span>
-          <span id="scanBtnText">読取</span>
-        </button>
+    <!-- Fixed Total Footer -->
+    <footer class="total-footer">
+      <div class="total-info">
+        <div class="total-label-row">
+          <span class="total-label">合計金額</span>
+          <span id="summaryCountBadge" class="count-badge">0点</span>
+        </div>
+        <strong id="summaryTotalText" class="grand-total">¥0</strong>
       </div>
+      <button id="clearQtyBtn" class="clear-btn" type="button">クリア</button>
     </footer>
+
+    <div id="toastBanner" class="toast-banner" hidden></div>
   </div>
 
-  <!-- Slide-up Summary & Manual Edit Drawer -->
-  <div id="summaryDrawerBackdrop" class="drawer-backdrop" hidden>
-    <section class="drawer-sheet" role="dialog" aria-modal="true" aria-label="明細・手動補正">
-      <div class="drawer-header">
+  <!-- Quick Quantity Modal -->
+  <div id="qtyModalBackdrop" class="modal-backdrop" hidden>
+    <section class="modal-card qty-modal-card" role="dialog" aria-modal="true" aria-labelledby="qtyModalTitle">
+      <div class="modal-header">
         <div>
-          <h3>明細・手動補正</h3>
-          <p id="drawerSubtitle" class="drawer-subtitle">注文表の読み取り結果</p>
+          <h2 id="qtyModalTitle" class="modal-title">数量を選択</h2>
+          <p id="qtyModalUnitPrice" class="modal-subtitle">単価 ¥0</p>
         </div>
-        <button id="closeDrawerBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
+        <button id="closeQtyModalBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
       </div>
 
-      <div id="drawerRowsList" class="drawer-rows"></div>
-
-      <div class="drawer-footer">
-        <div class="drawer-footer-actions">
-          <button id="addRowBtn" class="secondary-btn small" type="button">＋ 行を追加</button>
-          <button id="resetQtyBtn" class="secondary-btn small" type="button">数量をリセット</button>
-          <button id="drawerPriceLockBtn" class="secondary-btn small" type="button">単価ロック OFF</button>
-        </div>
-        <div class="drawer-grand-total">
-          <span>合計金額</span>
-          <strong id="drawerGrandTotal">¥0</strong>
-        </div>
-      </div>
-    </section>
-  </div>
-
-  <!-- Quick Cell Editor Modal -->
-  <div id="cellEditorBackdrop" class="modal-backdrop" hidden>
-    <section class="modal-card" role="dialog" aria-modal="true" aria-label="セル修正">
-      <div class="modal-header">
-        <h3 id="cellEditorTitle">数量・単価の修正</h3>
-        <button id="closeCellEditorBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
-      </div>
       <div class="modal-body">
-        <div class="quick-qty-row">
-          <button type="button" class="quick-qty-btn" data-qty="0">0</button>
-          <button type="button" class="quick-qty-btn" data-qty="1">1</button>
-          <button type="button" class="quick-qty-btn" data-qty="2">2</button>
-          <button type="button" class="quick-qty-btn" data-qty="3">3</button>
-          <button type="button" class="quick-qty-btn" data-qty="4">4</button>
-          <button type="button" class="quick-qty-btn" data-qty="5">5</button>
+        <div class="qty-pad-grid" aria-label="クイック数量ボタン">
+          <button type="button" class="qty-pad-btn is-zero" data-qty="0">0</button>
+          <button type="button" class="qty-pad-btn" data-qty="1">1</button>
+          <button type="button" class="qty-pad-btn" data-qty="2">2</button>
+          <button type="button" class="qty-pad-btn" data-qty="3">3</button>
+          <button type="button" class="qty-pad-btn" data-qty="4">4</button>
+          <button type="button" class="qty-pad-btn" data-qty="5">5</button>
+          <button type="button" class="qty-pad-btn" data-qty="6">6</button>
+          <button type="button" class="qty-pad-btn" data-qty="7">7</button>
+          <button type="button" class="qty-pad-btn" data-qty="8">8</button>
+          <button type="button" class="qty-pad-btn" data-qty="9">9</button>
         </div>
 
-        <div class="field-row">
-          <label for="cellQtyInput">数量</label>
-          <div class="stepper">
-            <button id="cellQtyMinusBtn" type="button">−</button>
-            <input id="cellQtyInput" type="number" inputmode="numeric" min="0" step="1" />
-            <button id="cellQtyPlusBtn" type="button">＋</button>
-          </div>
+        <div class="qty-direct-row">
+          <label class="qty-direct-label" for="qtyDirectInput">直接入力</label>
+          <input id="qtyDirectInput" class="qty-direct-input" type="number" inputmode="numeric" min="0" max="999" />
+          <button id="confirmQtyBtn" class="primary-btn" type="button">決定</button>
         </div>
-
-        <div class="field-row">
-          <label for="cellPriceInput">単価（円）</label>
-          <input id="cellPriceInput" class="text-input" type="number" inputmode="numeric" min="0" step="1" />
-        </div>
-
-        <div class="cell-preview-subtotal">
-          <span>小計</span>
-          <strong id="cellPreviewSubtotal">¥0</strong>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button id="saveCellEditorBtn" class="primary-btn full" type="button">確定</button>
       </div>
     </section>
   </div>
 
-  <!-- Settings Modal -->
-  <div id="settingsBackdrop" class="modal-backdrop" hidden>
-    <section class="modal-card" role="dialog" aria-modal="true" aria-label="設定">
+  <!-- Item Editor Modal -->
+  <div id="editModalBackdrop" class="modal-backdrop" hidden>
+    <section class="modal-card edit-modal-card" role="dialog" aria-modal="true" aria-label="品目の編集">
       <div class="modal-header">
-        <h3>OCR・アプリ設定</h3>
-        <button id="closeSettingsBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
+        <div>
+          <h2 class="modal-title">品目の編集</h2>
+          <p class="modal-subtitle">品名・単価を変更して保存できます</p>
+        </div>
+        <button id="closeEditModalBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
       </div>
-      <div class="modal-body">
-        <div class="field-group">
-          <label for="apiKeyInput">Gemini API キー</label>
-          <div class="input-with-btn">
-            <input id="apiKeyInput" class="text-input" type="password" placeholder="AIza..." autocomplete="off" />
-            <button id="toggleApiKeyBtn" class="secondary-btn small" type="button">表示</button>
-          </div>
-          <p class="field-hint">
-            未設定の場合は「ローカルOCRモード」（APIキー不要・ブラウザ内読取）で動作します。Google AI Studio で無料枠付きのキーを取得できます。
-          </p>
+
+      <div id="editRowsList" class="edit-rows-list"></div>
+
+      <div class="modal-footer edit-modal-footer">
+        <div class="edit-footer-sub">
+          <button id="addItemBtn" class="secondary-btn" type="button">＋ 品目を追加</button>
+          <button id="resetDefaultItemsBtn" class="secondary-btn" type="button">初期値に戻す</button>
         </div>
-
-        <div class="field-group">
-          <label for="modelSelect">使用モデル</label>
-          <select id="modelSelect" class="text-input"></select>
-        </div>
-
-        <div class="field-group">
-          <label for="modeSelect">動作モード</label>
-          <select id="modeSelect" class="text-input">
-            <option value="auto">自動（APIキーがあれば Gemini OCR）</option>
-            <option value="local">ローカルOCRモード（APIキー不要・ブラウザ内読取）</option>
-          </select>
-        </div>
-
-        <div class="field-group">
-          <label for="intervalRange">自動読取の間隔: <span id="intervalLabel">1.5秒</span></label>
-          <input id="intervalRange" type="range" min="800" max="5000" step="200" value="1500" />
-        </div>
-
-        <label class="checkbox-row">
-          <input id="lockPricesCheck" type="checkbox" />
-          <span>単価をロック（同じ学校の連続読取を高速化）</span>
-        </label>
-
-        <label class="checkbox-row">
-          <input id="showQtyBadgesCheck" type="checkbox" />
-          <span>単価・数量の読み取りセルを表示</span>
-        </label>
-
-        <label class="checkbox-row">
-          <input id="showZeroSubtotalsCheck" type="checkbox" />
-          <span>数量 0 の行も「¥0」を表示する（オフ時は「—」）</span>
-        </label>
-
-        <div id="testResultMsg" class="test-result" hidden></div>
-      </div>
-      <div class="modal-footer split">
-        <button id="testApiBtn" class="secondary-btn" type="button">接続テスト</button>
-        <button id="saveSettingsBtn" class="primary-btn" type="button">保存</button>
+        <button id="saveItemsBtn" class="primary-btn full-width" type="button">保存</button>
       </div>
     </section>
   </div>
 
-  <!-- QR Share Modal -->
+  <!-- QR Code Modal -->
   <div id="qrModalBackdrop" class="modal-backdrop" hidden>
-    <section class="modal-card" role="dialog" aria-modal="true" aria-label="共有用QRコード">
+    <section class="modal-card qr-modal-card" role="dialog" aria-modal="true" aria-label="URL QRコード">
       <div class="modal-header">
-        <h3>共有用 QR コード</h3>
+        <h2 class="modal-title">アプリ共有 QRコード</h2>
         <button id="closeQrModalBtn" class="close-btn" type="button" aria-label="閉じる">✕</button>
       </div>
+
       <div class="modal-body qr-modal-body">
-        <div class="qr-box">
-          <canvas id="qrCanvas"></canvas>
+        <p class="qr-hint">スマホのカメラで読み取るとこのページを開けます。</p>
+        <div class="qr-frame">
+          <canvas id="qrCanvas" width="220" height="220"></canvas>
         </div>
         <p id="qrErrorMsg" class="qr-error" hidden></p>
+
         <div class="field-group">
-          <label for="qrUrlInput">QRコードにするURL</label>
-          <div class="input-with-btn">
-            <input id="qrUrlInput" class="text-input" type="url" autocomplete="off" spellcheck="false" />
-            <button id="resetQrUrlBtn" class="secondary-btn small" type="button">現在URL</button>
+          <label for="qrUrlInput">表示中のURL</label>
+          <div class="url-row">
+            <input id="qrUrlInput" type="url" spellcheck="false" autocomplete="off" />
+            <button id="resetQrUrlBtn" class="secondary-btn compact-btn" type="button">現在</button>
           </div>
-          <p class="field-hint">
-            スマホのカメラで読み取るとこのページを開けます（GitHub Pages 等の HTTPS URL でご利用ください）。
-          </p>
         </div>
       </div>
-      <div class="modal-footer split">
+
+      <div class="modal-footer qr-footer">
         <button id="copyQrUrlBtn" class="secondary-btn" type="button">URLをコピー</button>
         <button id="doneQrModalBtn" class="primary-btn" type="button">閉じる</button>
       </div>
     </section>
   </div>
 
-  <script>
-    (function () {
-      function showBootFallback(msg) {
-        var fb = document.getElementById("cameraFallback");
-        var fm = document.getElementById("fallbackMessage");
-        var hr = document.getElementById("hardReloadBtn");
-        var st = document.getElementById("statusText");
-        if (st && st.textContent === "起動中...") st.textContent = "起動エラー";
-        if (fm) fm.textContent = msg;
-        if (hr) {
-          hr.hidden = false;
-          hr.onclick = async function () {
-            try {
-              if ("serviceWorker" in navigator) {
-                var regs = await navigator.serviceWorker.getRegistrations();
-                await Promise.all(regs.map(function (r) { return r.unregister(); }));
-              }
-              if ("caches" in window) {
-                var keys = await caches.keys();
-                await Promise.all(keys.map(function (k) { return caches.delete(k); }));
-              }
-            } catch (_) {}
-            window.location.reload();
-          };
-        }
-        if (fb) fb.hidden = false;
-      }
-      window.addEventListener("error", function () {
-        if (!window.__ORDER_OCR_BOOTED__) {
-          showBootFallback("アプリの読み込み中にエラーが発生しました（古いキャッシュの可能性があります）。下のボタンで再読み込みしてください。");
-        }
-      });
-      window.addEventListener("unhandledrejection", function () {
-        if (!window.__ORDER_OCR_BOOTED__) {
-          showBootFallback("アプリの起動に失敗しました。下のボタンでキャッシュを削除して再読み込みしてください。");
-        }
-      });
-      setTimeout(function () {
-        if (!window.__ORDER_OCR_BOOTED__) {
-          showBootFallback("起動に時間がかかっています。キャッシュを削除して再読み込みしてください。");
-        }
-      }, 5000);
-    })();
-  </script>
-  <script type="module" src="js/app.js?v=18"></script>
+  <script type="module" src="js/app.js?v=19"></script>
 </body>
 </html>

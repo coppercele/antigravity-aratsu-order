@@ -1,21 +1,15 @@
-const CACHE_NAME = "order-ocr-pwa-v18";
+const CACHE_NAME = "order-ocr-pwa-v19";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=18",
+  "./styles.css?v=19",
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./js/config.js?v=18",
-  "./js/calculator.js?v=18",
-  "./js/geometry.js?v=18",
-  "./js/motion.js?v=18",
-  "./js/camera.js?v=18",
-  "./js/ocr-gemini.js?v=18",
-  "./js/ocr-local.js?v=18",
-  "./js/overlay.js?v=18",
-  "./js/qrcode.js?v=18",
-  "./js/app.js?v=18",
+  "./js/config.js?v=19",
+  "./js/calculator.js?v=19",
+  "./js/qrcode.js?v=19",
+  "./js/app.js?v=19",
 ];
 
 self.addEventListener("install", (event) => {
@@ -56,7 +50,6 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  // Never intercept or cache cross-origin API calls (e.g., Gemini API, Tesseract CDN)
   if (url.origin !== self.location.origin) return;
 
   // Network-first with HTTP cache revalidation so GitHub Pages updates propagate immediately

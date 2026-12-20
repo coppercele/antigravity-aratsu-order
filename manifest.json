@@ -1,7 +1,7 @@
 {
-  "name": "注文書OCR小計カメラ",
-  "short_name": "注文書OCR",
-  "description": "学校の注文書などの表をカメラで撮影し、数量を読み取って小計・合計金額をリアルタイムでオーバーレイ表示するPWA",
+  "name": "注文書 計算表",
+  "short_name": "注文書計算",
+  "description": "注文書の品目ごとに数量をタッチで入力し、小計と合計金額を即座に計算できるPWA",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
