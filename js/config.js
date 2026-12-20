@@ -1,4 +1,4 @@
-export const APP_VERSION = "V19";
+export const APP_VERSION = "V20";
 export const ROWS_STORAGE_KEY = "order_calc_pwa_rows_v1";
 
 export const DEFAULT_ORDER_ROWS = [

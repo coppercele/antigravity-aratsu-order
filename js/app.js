@@ -1,6 +1,6 @@
-import { APP_VERSION, DEFAULT_ORDER_ROWS, loadSavedRows, saveRows } from "./config.js?v=19";
-import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=19";
-import { renderQrToCanvas } from "./qrcode.js?v=19";
+import { APP_VERSION, DEFAULT_ORDER_ROWS, loadSavedRows, saveRows } from "./config.js?v=20";
+import { computeOrderTotals, formatYen, sanitizePrice, sanitizeQuantity } from "./calculator.js?v=20";
+import { renderQrToCanvas } from "./qrcode.js?v=20";
 
 const el = {
   appVersionBadge: document.getElementById("appVersionBadge"),
@@ -73,7 +73,7 @@ function renderTableAndTotals() {
     priceTd.className = "cell-price";
     const subTd = document.createElement("td");
     subTd.className = "cell-sub";
-    subTd.textContent = row.quantity > 0 ? formatYen(row.subtotal, true) : "—";
+    subTd.textContent = row.quantity > 0 ? formatYen(row.subtotal, false) : "—";
 
     if (row.editablePrice) {
       const priceInput = document.createElement("input");
@@ -91,7 +91,7 @@ function renderTableAndTotals() {
         const updated = computeOrderTotals(state.rows);
         state.rows = updated.rows;
         const updatedRow = state.rows[idx];
-        subTd.textContent = updatedRow.quantity > 0 ? formatYen(updatedRow.subtotal, true) : "—";
+        subTd.textContent = updatedRow.quantity > 0 ? formatYen(updatedRow.subtotal, false) : "—";
         el.summaryCountBadge.textContent = `${updated.totalQuantity}点`;
         el.summaryTotalText.textContent = formatYen(updated.grandTotal, true);
       });

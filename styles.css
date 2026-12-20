@@ -237,6 +237,7 @@ input {
   align-items: center;
   justify-content: center;
   gap: 4px;
+  max-width: 100%;
 }
 
 .step-btn {
@@ -693,4 +694,71 @@ input {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .table-container {
+    padding: 4px max(6px, env(safe-area-inset-right, 0px)) 8px max(6px, env(safe-area-inset-left, 0px));
+  }
+
+  .order-table thead th {
+    font-size: 11px;
+    padding: 6px 3px;
+  }
+
+  .col-name {
+    width: 28%;
+  }
+
+  .col-price {
+    width: 18%;
+  }
+
+  .col-qty {
+    width: 33%;
+  }
+
+  .col-sub {
+    width: 21%;
+  }
+
+  .order-row td {
+    padding: 6px 3px;
+  }
+
+  .cell-name {
+    font-size: 13px;
+    line-height: 1.2;
+  }
+
+  .cell-price {
+    font-size: 13px;
+  }
+
+  .price-inline-input {
+    font-size: 13px;
+    padding: 5px 4px;
+  }
+
+  .qty-stepper {
+    gap: 3px;
+  }
+
+  .step-btn {
+    width: 34px;
+    height: 36px;
+    font-size: 19px;
+    border-radius: 8px;
+  }
+
+  .qty-value-btn {
+    min-width: 34px;
+    height: 36px;
+    font-size: 16px;
+    border-radius: 8px;
+  }
+
+  .cell-sub {
+    font-size: 14px;
+  }
 }
